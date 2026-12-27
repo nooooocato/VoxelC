@@ -227,6 +227,10 @@ final class CutSetCowReplacementPlanner {
         if (pacing == null
                 ? !dataRevisionChanged
                 : !pacing.shouldRefreshUpdatedSuperNodes(dataRev, dataRevisionChanged)) {
+            if (pacing != null
+                    && pacing.isSuperRefreshDeferredByPhase(dataRev, dataRevisionChanged)) {
+                pendingWork[0] = true;
+            }
             return;
         }
         int refreshed = 0;

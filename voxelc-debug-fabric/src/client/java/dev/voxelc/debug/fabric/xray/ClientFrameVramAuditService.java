@@ -38,6 +38,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
@@ -167,7 +168,10 @@ public final class ClientFrameVramAuditService {
                                                 strict360,
                                                 meta.dormantHiddenSlots(),
                                                 checkUnbakedMoats,
-                                                activeFlightHandoff));
+                                                activeFlightHandoff,
+                                                meta.ringAnchorX(),
+                                                meta.ringAnchorY(),
+                                                meta.ringAnchorZ()));
                             })
                             .thenCompose(report ->
                                     runOnRenderThreadAsync(
@@ -181,7 +185,10 @@ public final class ClientFrameVramAuditService {
      * trail.
      */
     public void recordLiveColumnTrail(Minecraft mc, String activeWorldName) {
-        if (mc == null || mc.level == null || mc.player == null) {
+        if (mc == null
+                || mc.level == null
+                || mc.player == null
+                || framePipeline.frameContext().streamingFrozen()) {
             return;
         }
         String worldKey = activeWorldName != null ? activeWorldName : "";
@@ -237,6 +244,9 @@ public final class ClientFrameVramAuditService {
             double camX,
             double camY,
             double camZ,
+            double ringAnchorX,
+            double ringAnchorY,
+            double ringAnchorZ,
             int vanillaRdChunks,
             double r0XzBlocks,
             int activeMaxSlots,
@@ -251,6 +261,11 @@ public final class ClientFrameVramAuditService {
             boolean checkUnbakedMoats,
             boolean activeFlightHandoff) {
         Minecraft mc = safeMinecraft();
+        FrameContext fc = framePipeline.frameContext();
+        boolean streamingFrozen = fc.streamingFrozen();
+        double ringAnchorX = streamingFrozen ? fc.freezeOriginX() : cam.camPosX();
+        double ringAnchorY = streamingFrozen ? fc.freezeOriginY() : cam.camPosY();
+        double ringAnchorZ = streamingFrozen ? fc.freezeOriginZ() : cam.camPosZ();
         int rdChunks = 12;
         if (mc != null && mc.options != null) {
             rdChunks = Math.max(2, mc.options.getEffectiveRenderDistance());
@@ -279,8 +294,8 @@ public final class ClientFrameVramAuditService {
         if (level != null) {
             IntegratedServer server = mc.getSingleplayerServer();
             ServerLevel serverLevel = server != null ? server.getLevel(level.dimension()) : null;
-            int camCx = Math.floorDiv((int) Math.floor(cam.camPosX()), 16);
-            int camCz = Math.floorDiv((int) Math.floor(cam.camPosZ()), 16);
+            int anchorCx = Math.floorDiv((int) Math.floor(ringAnchorX), 16);
+            int anchorCz = Math.floorDiv((int) Math.floor(ringAnchorZ), 16);
             int minSecY = level.getMinSectionY();
             LevelLightEngine lightEngine = level.getLightEngine();
             VclodRegionDiskCache diskCache = framePipeline.vclodDiskCache();
@@ -292,13 +307,13 @@ public final class ClientFrameVramAuditService {
             int scanRadius = Math.min(rdChunks + retainMaxMargin, 44);
             for (int dz = -scanRadius; dz <= scanRadius; dz++) {
                 for (int dx = -scanRadius; dx <= scanRadius; dx++) {
-                    int cx = camCx + dx;
-                    int cz = camCz + dz;
+                    int cx = anchorCx + dx;
+                    int cz = anchorCz + dz;
                     int cheb = Math.max(Math.abs(dx), Math.abs(dz));
                     LevelChunk chunk =
                             level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false);
                     boolean liveLoaded = chunk != null;
-                    if (liveLoaded) {
+                    if (liveLoaded && !streamingFrozen) {
                         rememberLiveColumn(cx, cz);
                     }
                     boolean inActiveTrail =
@@ -350,42 +365,89 @@ public final class ClientFrameVramAuditService {
                             }
                         }
                     }
+                    boolean waitLight = liveLoaded && streamDriver.isColumnWaitingForLight(cx, cz);
+                    if (waitLight && (streamingFrozen || activeFlightHandoff)) {
+                        lightReady = false;
+                    }
+                    boolean pendingFrozenInitialUpload = false;
+                    if (streamingFrozen
+                            && liveLoaded
+                            && topNonAirSy != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
+                            && evictedSections == 0) {
+                        long topKey = PackedNodeKey.packLod0(cx, topNonAirSy, cz);
+                        WorldSectionResidencyTable.State topState = residency.state(topKey);
+                        boolean hasGpu =
+                                residency.hasGpuSlot(topKey)
+                                        || gpuSession.findResidentSectionSlot(cx, topNonAirSy, cz)
+                                                >= 0;
+                        if (!hasGpu
+                                && (waitLight
+                                        || topState == WorldSectionResidencyTable.State.UNKNOWN
+                                        || topState == WorldSectionResidencyTable.State.DIRTY
+                                        || topState
+                                                == WorldSectionResidencyTable.State.DISPATCHED)) {
+                            pendingFrozenInitialUpload = true;
+                        }
+                    }
+                    boolean effectiveLiveLoaded = liveLoaded && !pendingFrozenInitialUpload;
+                    boolean effectiveLightReady = lightReady && !pendingFrozenInitialUpload;
+                    boolean effectiveInActiveTrail = inActiveTrail && !pendingFrozenInitialUpload;
+                    int effectiveTopNonAirSy =
+                            pendingFrozenInitialUpload
+                                    ? WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
+                                    : topNonAirSy;
                     boolean inBand = cheb >= minBand && cheb <= maxBand;
                     boolean retainedForUnbakedHandoff =
                             isRetainedForUnbakedHandoff(
                                     activeFlightHandoff,
-                                    liveLoaded,
-                                    !liveLoaded && framePipeline.isRetainedLod0Column(cx, cz),
+                                    effectiveLiveLoaded,
+                                    !effectiveLiveLoaded
+                                            && framePipeline.isRetainedLod0Column(cx, cz),
                                     hasLoadedLod1,
                                     activelyMoving,
                                     cheb,
                                     rdChunks);
                     boolean topSurfaceL0Known =
-                            topNonAirSy != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
-                                    && l0EmptyMask.isL0Known(cx, topNonAirSy, cz);
-                    boolean vanillaCheckNeeded =
-                            !liveLoaded && !hasVclod && (inBand || inActiveTrail);
-                    boolean serverChunkGenerated =
-                            !vanillaCheckNeeded
-                                    || serverLevel == null
-                                    || serverLevel.getChunkSource().hasChunk(cx, cz);
+                            effectiveTopNonAirSy != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
+                                    && l0EmptyMask.isL0Known(cx, effectiveTopNonAirSy, cz);
+                    boolean serverChunkGenerated;
+                    if ((pendingFrozenInitialUpload || (streamingFrozen && !liveLoaded))
+                            && !hasVclod
+                            && !effectiveInActiveTrail) {
+                        serverChunkGenerated = false;
+                    } else if (!effectiveLiveLoaded
+                            && !hasVclod
+                            && !effectiveInActiveTrail
+                            && cheb <= maxBand
+                            && serverLevel != null) {
+                        serverChunkGenerated =
+                                serverLevel
+                                                .getChunkSource()
+                                                .chunkMap
+                                                .getLatestStatus(ChunkPos.pack(cx, cz))
+                                        == ChunkStatus.FULL;
+                    } else {
+                        serverChunkGenerated = true;
+                    }
                     boolean includeColumn =
-                            liveLoaded
+                            effectiveLiveLoaded
                                     || hasVclod
-                                    || inActiveTrail
+                                    || effectiveInActiveTrail
                                     || retainedForUnbakedHandoff
-                                    || (inBand && (checkUnbakedMoats || !serverChunkGenerated));
+                                    || (cheb <= maxBand
+                                            && ((inBand && checkUnbakedMoats)
+                                                    || !serverChunkGenerated));
                     if (includeColumn) {
                         cols.add(
                                 new FrameVramAuditAnalyzer.ColumnAuditInfo(
                                         cx,
                                         cz,
-                                        topNonAirSy,
-                                        liveLoaded,
-                                        lightReady,
+                                        effectiveTopNonAirSy,
+                                        effectiveLiveLoaded,
+                                        effectiveLightReady,
                                         hasVclod,
                                         evictedSections,
-                                        inActiveTrail,
+                                        effectiveInActiveTrail,
                                         retainedForUnbakedHandoff,
                                         topSurfaceL0Known,
                                         serverChunkGenerated));
@@ -397,6 +459,9 @@ public final class ClientFrameVramAuditService {
                 cam.camPosX(),
                 cam.camPosY(),
                 cam.camPosZ(),
+                ringAnchorX,
+                ringAnchorY,
+                ringAnchorZ,
                 rdChunks,
                 r0Xz,
                 cappedSlots,

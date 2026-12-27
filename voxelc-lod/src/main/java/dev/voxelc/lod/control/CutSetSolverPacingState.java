@@ -1269,31 +1269,28 @@ public final class CutSetSolverPacingState {
         }
     }
 
-    /**
-     * Returns {@code true} when Phase 4 super-node in-place refresh should inspect resident
-     * super-nodes.
-     */
+    private boolean needsSuperRefreshRevision(long dataRev, boolean dataRevisionChanged) {
+        return dataRevisionChanged
+                && !(hasSuperRefreshState
+                        && dataRev > 0L
+                        && dataRev == lastSuperRefreshDataRevision);
+    }
+
     boolean shouldRefreshUpdatedSuperNodes(long dataRev, boolean dataRevisionChanged) {
-        if (cruiseSolverPhase == CruiseSolverPhase.L0_MASK_RECONCILE_ONLY || !dataRevisionChanged) {
-            return false;
-        }
-        if (hasSuperRefreshState && dataRev > 0L && dataRev == lastSuperRefreshDataRevision) {
-            return false;
-        }
-        return true;
+        return cruiseSolverPhase != CruiseSolverPhase.L0_MASK_RECONCILE_ONLY
+                && needsSuperRefreshRevision(dataRev, dataRevisionChanged);
+    }
+
+    boolean isSuperRefreshDeferredByPhase(long dataRev, boolean dataRevisionChanged) {
+        return cruiseSolverPhase == CruiseSolverPhase.L0_MASK_RECONCILE_ONLY
+                && needsSuperRefreshRevision(dataRev, dataRevisionChanged);
     }
 
     void recordSuperRefresh(
             long dataRev, boolean completedWithoutCap, boolean emittedSuperRefresh) {
-        if (emittedSuperRefresh) {
-            coarsenDirtyAfterSuperRefresh = true;
-        }
-        if (completedWithoutCap) {
-            hasSuperRefreshState = true;
-            lastSuperRefreshDataRevision = dataRev;
-        } else {
-            hasSuperRefreshState = false;
-        }
+        if (emittedSuperRefresh) coarsenDirtyAfterSuperRefresh = true;
+        hasSuperRefreshState = completedWithoutCap;
+        if (completedWithoutCap) lastSuperRefreshDataRevision = dataRev;
     }
 
     void markCoarsenDeferredByCoverage(long dataRev) {
@@ -1301,10 +1298,24 @@ public final class CutSetSolverPacingState {
         coarsenDeferredDataRev = dataRev;
     }
 
-    /**
-     * Returns {@code true} when rolling/full {@code collectCoarsenCandidates} should execute this
-     * frame.
-     */
+    private boolean isCoarsenCameraMoved(
+            LodDesiredField.CameraFieldInput cam, LodDesiredField.BaselineRingRadii radii) {
+        return !hasCoarsenState
+                || computeRadiiHash(cam, radii) != lastCoarsenRadiiHash
+                || horizMoveSq(cam.camX(), cam.camZ(), lastCoarsenCamX, lastCoarsenCamZ)
+                        >= COARSEN_MIN_MOVE_SQ
+                || Math.abs(cam.camY() - lastCoarsenCamY) >= 4.0;
+    }
+
+    boolean hasPendingCoarsenWork(
+            LodDesiredField.CameraFieldInput cam, LodDesiredField.BaselineRingRadii radii) {
+        return lastCoarsenTruncated
+                || dormantCoarsenRemainingInCycle > 0
+                || (coarsenRemainingInCycle > 0 && !isFastFlightActive())
+                || coarsenDirtyAfterSuperRefresh
+                || isCoarsenCameraMoved(cam, radii);
+    }
+
     boolean shouldRunFullCoarsenSweep(
             LodDesiredField.CameraFieldInput camera,
             LodDesiredField.BaselineRingRadii radii,
@@ -1312,10 +1323,6 @@ public final class CutSetSolverPacingState {
         return shouldRunFullCoarsenSweep(camera, radii, directive, false, Long.MIN_VALUE);
     }
 
-    /**
-     * Returns {@code true} when rolling/full {@code collectCoarsenCandidates} should execute this
-     * frame.
-     */
     boolean shouldRunFullCoarsenSweep(
             LodDesiredField.CameraFieldInput camera,
             LodDesiredField.BaselineRingRadii radii,
@@ -1324,52 +1331,43 @@ public final class CutSetSolverPacingState {
         return shouldRunFullCoarsenSweep(camera, radii, directive, hasZoomCleanup, Long.MIN_VALUE);
     }
 
-    /**
-     * Returns {@code true} when rolling/full {@code collectCoarsenCandidates} should execute this
-     * frame (including stationary wakeup after Phase-4 super-node COW refresh or data-revision
-     * advance following a dirty-super coverage deferral).
-     */
     boolean shouldRunFullCoarsenSweep(
             LodDesiredField.CameraFieldInput camera,
             LodDesiredField.BaselineRingRadii radii,
             DualWatermarkPressureController.ControlDirective directive,
             boolean hasZoomCleanup,
             long readableDataVersion) {
-        boolean urgentCoarsen =
+        boolean urgent =
                 directive.targetRetireSlots() > 0
                         || directive.admissionPaused()
                         || camera.zoomActive()
                         || lastCoarsenZoomActive
                         || hasZoomCleanup;
-        boolean coverageWakeup =
+        boolean wakeup =
                 coarsenDirtyAfterSuperRefresh
                         || (coarsenDeferredByCoverage
                                 && readableDataVersion != Long.MIN_VALUE
                                 && readableDataVersion != coarsenDeferredDataRev);
         if ((cruiseSolverPhase == CruiseSolverPhase.REFINE_AND_RETENTION
                         || cruiseSolverPhase == CruiseSolverPhase.L0_MASK_RECONCILE_ONLY)
-                && !urgentCoarsen
-                && !coverageWakeup) {
+                && !urgent
+                && !wakeup) {
             skippedCoarsenSweeps++;
             return false;
         }
-        boolean freshTrigger =
-                !hasCoarsenState
-                        || urgentCoarsen
-                        || coverageWakeup
-                        || computeRadiiHash(camera, radii) != lastCoarsenRadiiHash;
-        if (!freshTrigger) {
-            double distSq =
-                    horizMoveSq(camera.camX(), camera.camZ(), lastCoarsenCamX, lastCoarsenCamZ);
-            double dy = Math.abs(camera.camY() - lastCoarsenCamY);
-            if (distSq >= COARSEN_MIN_MOVE_SQ || dy >= 4.0) {
-                freshTrigger = true;
-            } else if ((distSq > 0.0 || dy > 0.0)
-                    && ++framesSinceLastCoarsen >= COARSEN_MAX_SKIP_FRAMES) {
-                freshTrigger = true;
-            }
-        }
-        if (freshTrigger) {
+        boolean fresh =
+                urgent
+                        || wakeup
+                        || isCoarsenCameraMoved(camera, radii)
+                        || ((horizMoveSq(
+                                                        camera.camX(),
+                                                        camera.camZ(),
+                                                        lastCoarsenCamX,
+                                                        lastCoarsenCamZ)
+                                                > 0.0
+                                        || Math.abs(camera.camY() - lastCoarsenCamY) > 0.0)
+                                && ++framesSinceLastCoarsen >= COARSEN_MAX_SKIP_FRAMES);
+        if (fresh) {
             coarsenDirtyAfterSuperRefresh = false;
             coarsenDeferredByCoverage = false;
             coarsenRemainingInCycle = 0;
@@ -1379,6 +1377,7 @@ public final class CutSetSolverPacingState {
             return true;
         }
         if (lastCoarsenTruncated) {
+            dormantCoarsenRemainingInCycle = 0;
             dormantCoarsenDoneInCycle = false;
             fine1mCoarsenDoneInCycle = false;
             return true;
@@ -1436,17 +1435,14 @@ public final class CutSetSolverPacingState {
                 freshTrigger = true;
             }
         }
-        if (freshTrigger) {
-            // Restart full-ring coverage count on a fresh trigger while preserving refineCursor
-            // fairness.
-            refineRemainingInCycle = 0;
-            superRefineRemainingInCycle = 0;
-            superRefineDoneInCycle = false;
-            fine1mRefineDoneInCycle = false;
-            refineBudgetDeferredThisSweep = false;
-            return true;
-        }
-        if (cacheVersion != lastRefineCacheVersion || lastRefineHadPending) {
+        if (freshTrigger || cacheVersion != lastRefineCacheVersion || lastRefineHadPending) {
+            // Restart super-node ring coverage on fresh trigger or cache swap-remove mutation.
+            if (freshTrigger) {
+                refineRemainingInCycle = 0;
+            }
+            if (freshTrigger || cacheVersion != lastRefineCacheVersion) {
+                superRefineRemainingInCycle = 0;
+            }
             superRefineDoneInCycle = false;
             fine1mRefineDoneInCycle = false;
             refineBudgetDeferredThisSweep = false;

@@ -42,6 +42,7 @@ final class FreeCamExplorerCommand {
             int missingCols,
             int vanillaUnloadedOrUngeneratedCols,
             int blackSections,
+            int mixedLodCols,
             int ringMisSlots,
             int staleLod0Slots,
             int vvlErrors,
@@ -92,6 +93,14 @@ final class FreeCamExplorerCommand {
         ExploreReport rep =
                 runExplore(http, port, seed, stops, speedMps, flightSec, bookmarks, outDir, 100L);
         out.println(Files.readString(rep.manifestPath(), StandardCharsets.UTF_8));
+        boolean allPassed =
+                rep.captures().stream().allMatch(CaptureRecord::auditPassed)
+                        && rep.settledAudits().stream().allMatch(CaptureRecord::auditPassed);
+        if (!allPassed) {
+            err.println(
+                    "[FREECAM_EXPLORE_FAILED] One or more FreeCam captures or settled audits failed");
+            return 1;
+        }
         return 0;
     }
 
@@ -393,6 +402,7 @@ final class FreeCamExplorerCommand {
                 audit.parsed() ? audit.missingCols() : -1,
                 audit.parsed() ? audit.vanillaUnloadedOrUngeneratedCols() : -1,
                 audit.parsed() ? audit.blackSections() : -1,
+                audit.parsed() ? audit.mixedLodCols() : -1,
                 audit.parsed() ? audit.ringMisSlots() : -1,
                 audit.parsed() ? audit.staleLod0Slots() : -1,
                 vvl,
@@ -556,7 +566,7 @@ final class FreeCamExplorerCommand {
                                     + "\"yaw\":%.1f,\"pitch\":%.1f,\"imagePath\":%s,"
                                     + "\"holePx\":%d,\"moatPx\":%d,\"missingCols\":%d,"
                                     + "\"vanillaUnloadedOrUngeneratedCols\":%d,"
-                                    + "\"blackSections\":%d,\"ringMisSlots\":%d,"
+                                    + "\"blackSections\":%d,\"mixedLodCols\":%d,\"ringMisSlots\":%d,"
                                     + "\"staleLod0Slots\":%d,\"vvlErrors\":%d,"
                                     + "\"frozenInstant\":%s,\"auditPassed\":%s,"
                                     + "\"failureReasons\":%s}",
@@ -573,6 +583,7 @@ final class FreeCamExplorerCommand {
                             c.missingCols(),
                             c.vanillaUnloadedOrUngeneratedCols(),
                             c.blackSections(),
+                            c.mixedLodCols(),
                             c.ringMisSlots(),
                             c.staleLod0Slots(),
                             c.vvlErrors(),

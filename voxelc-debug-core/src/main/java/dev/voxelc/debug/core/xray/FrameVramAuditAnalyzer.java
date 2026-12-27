@@ -8,6 +8,7 @@ import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.debug.core.capture.CaptureSnapshot;
 import dev.voxelc.debug.core.capture.CaptureStage;
+import dev.voxelc.lod.LodParameterSolver;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.SectionMetaLayout;
 import java.nio.ByteBuffer;
@@ -202,7 +203,46 @@ public final class FrameVramAuditAnalyzer {
             boolean strict360Eviction,
             boolean[] dormantHiddenSlots,
             boolean detectUnbakedMoats,
-            boolean activeFlightHandoff) {
+            boolean activeFlightHandoff,
+            double ringAnchorX,
+            double ringAnchorY,
+            double ringAnchorZ) {
+        /** Backwards-compatible 14-arg constructor anchoring residency rings at the camera eye. */
+        public AuditInput(
+                CaptureSnapshot snapshot,
+                double camX,
+                double camY,
+                double camZ,
+                int vanillaRdChunks,
+                double r0XzBlocks,
+                int activeMaxSlots,
+                List<ColumnAuditInfo> columns,
+                int maxAllowedLod,
+                float[] lodRingRadiiBlocks,
+                boolean strict360Eviction,
+                boolean[] dormantHiddenSlots,
+                boolean detectUnbakedMoats,
+                boolean activeFlightHandoff) {
+            this(
+                    snapshot,
+                    camX,
+                    camY,
+                    camZ,
+                    vanillaRdChunks,
+                    r0XzBlocks,
+                    activeMaxSlots,
+                    columns,
+                    maxAllowedLod,
+                    lodRingRadiiBlocks,
+                    strict360Eviction,
+                    dormantHiddenSlots,
+                    detectUnbakedMoats,
+                    activeFlightHandoff,
+                    camX,
+                    camY,
+                    camZ);
+        }
+
         /**
          * Backwards-compatible 13-arg constructor defaulting {@code activeFlightHandoff =
          * detectUnbakedMoats}.
@@ -650,10 +690,23 @@ public final class FrameVramAuditAnalyzer {
         int w = Math.max(1, snap.width());
         int h = Math.max(1, snap.height());
         int totalPixels = w * h;
-        int camCx = Math.floorDiv((int) Math.floor(input.camX()), 16);
-        int camCz = Math.floorDiv((int) Math.floor(input.camZ()), 16);
+        double anchorX = Double.isFinite(input.ringAnchorX()) ? input.ringAnchorX() : input.camX();
+        double anchorY = Double.isFinite(input.ringAnchorY()) ? input.ringAnchorY() : input.camY();
+        double anchorZ = Double.isFinite(input.ringAnchorZ()) ? input.ringAnchorZ() : input.camZ();
+        int anchorCx = Math.floorDiv((int) Math.floor(anchorX), 16);
+        int anchorCz = Math.floorDiv((int) Math.floor(anchorZ), 16);
         int insideRdMaxCheb = Math.max(1, input.vanillaRdChunks() - 1);
-        double insideRdMaxBlocks = insideRdMaxCheb * 16.0;
+        double insideRdMaxEuclidean =
+                Math.max(
+                        16.0,
+                        Math.min(
+                                input.vanillaRdChunks() * 16.0 - 8.0,
+                                input.r0XzBlocks() - LodParameterSolver.HYSTERESIS_BLOCKS));
+        Map<Long, ColumnAuditInfo> colByKey =
+                new HashMap<>(Math.max(64, input.columns().size() * 2));
+        for (ColumnAuditInfo c : input.columns()) {
+            colByKey.put(PackedNodeKey.columnKey(0, c.chunkX(), c.chunkZ()), c);
+        }
 
         byte[] metasBytes = snap.extraSlice(SLICE_SECTION_METAS);
         int parsedSlots =
@@ -675,6 +728,7 @@ public final class FrameVramAuditAnalyzer {
         boolean[] slotUniformLight = new boolean[slotCap];
         int[] slotUniformLightByte = new int[slotCap];
         boolean[] slotHasTranslucent = new boolean[slotCap];
+        boolean[] slotInsideRdMacro = new boolean[slotCap];
         boolean[] dormantHidden = input.dormantHiddenSlots();
 
         int activeSlotsInVram = 0;
@@ -727,6 +781,20 @@ public final class FrameVramAuditAnalyzer {
                         colMaxSy.merge(colKey, topSy, Math::max);
                         colMinLod.merge(colKey, lod, Math::min);
                     }
+                }
+                if (lod >= 1) {
+                    slotInsideRdMacro[s] =
+                            isMacroSlotInsideLiveRd(
+                                    sm.sectionX(),
+                                    sm.sectionZ(),
+                                    span,
+                                    anchorX,
+                                    anchorZ,
+                                    anchorCx,
+                                    anchorCz,
+                                    insideRdMaxCheb,
+                                    insideRdMaxEuclidean,
+                                    colByKey);
                 }
             }
         }
@@ -880,28 +948,9 @@ public final class FrameVramAuditAnalyzer {
                         if (slotActive[slot]) {
                             int lod = slotLod[slot] & 0xFF;
                             pixelClass[rowOff + x] = (byte) (lod == 0 ? 1 : 2);
-                            if (lod >= 1) {
-                                int sx = slotSx[slot];
-                                int sz = slotSz[slot];
-                                int cheb = Math.max(Math.abs(sx - camCx), Math.abs(sz - camCz));
-                                if (cheb <= insideRdMaxCheb) {
-                                    double ndx =
-                                            Math.max(
-                                                    0.0,
-                                                    Math.max(
-                                                            sx * 16.0 - input.camX(),
-                                                            input.camX() - (sx * 16.0 + 16.0)));
-                                    double ndz =
-                                            Math.max(
-                                                    0.0,
-                                                    Math.max(
-                                                            sz * 16.0 - input.camZ(),
-                                                            input.camZ() - (sz * 16.0 + 16.0)));
-                                    if (Math.hypot(ndx, ndz) <= insideRdMaxBlocks) {
-                                        insideRdMacroPixelCount++;
-                                        insideRdMacroSlotPixels[slot]++;
-                                    }
-                                }
+                            if (slotInsideRdMacro[slot]) {
+                                insideRdMacroPixelCount++;
+                                insideRdMacroSlotPixels[slot]++;
                             }
                         } else {
                             pixelClass[rowOff + x] = 3;
@@ -932,7 +981,7 @@ public final class FrameVramAuditAnalyzer {
             }
             int sx = slotSx[s], sy = slotSy[s], sz = slotSz[s];
             int lod = slotLod[s] & 0xFF;
-            int cheb = Math.max(Math.abs(sx - camCx), Math.abs(sz - camCz));
+            int cheb = Math.max(Math.abs(sx - anchorCx), Math.abs(sz - anchorCz));
             double avgLuma = sumLuma[s] / pxCount;
 
             if (insideRdMacroSlotPixels[s] > 0) {
@@ -1008,7 +1057,13 @@ public final class FrameVramAuditAnalyzer {
         FrontierRayContext frontierCtx =
                 (!checkProjectedMoats && invCamRelVp != null && !input.columns().isEmpty())
                         ? buildFrontierRayContext(
-                                invCamRelVp, input, camCx, camCz, colMinLod, colMaxSy)
+                                invCamRelVp,
+                                input,
+                                anchorCx,
+                                anchorCz,
+                                colByKey,
+                                colMinLod,
+                                colMaxSy)
                         : null;
         HoleScanResult holeScan =
                 scanInteriorSkyHolesAndMoats(
@@ -1031,8 +1086,10 @@ public final class FrameVramAuditAnalyzer {
                         input.camX(),
                         input.camY(),
                         input.camZ(),
-                        camCx,
-                        camCz,
+                        anchorX,
+                        anchorZ,
+                        anchorCx,
+                        anchorCz,
                         input.vanillaRdChunks(),
                         input.r0XzBlocks(),
                         frustumPlanes,
@@ -1048,7 +1105,7 @@ public final class FrameVramAuditAnalyzer {
                         renderedPixels);
 
         int insideRdEvictedSections =
-                countInsideRdEvictedSections(input.columns(), camCx, camCz, insideRdMaxCheb);
+                countInsideRdEvictedSections(input.columns(), anchorCx, anchorCz, insideRdMaxCheb);
         LodIntegritySummary lodIntegrity =
                 LodIntegrityAuditor.audit(
                         slotCap,
@@ -1066,11 +1123,11 @@ public final class FrameVramAuditAnalyzer {
                         sumLuma,
                         firstHitX,
                         firstHitY,
-                        input.camX(),
-                        input.camY(),
-                        input.camZ(),
-                        camCx,
-                        camCz,
+                        anchorX,
+                        anchorY,
+                        anchorZ,
+                        anchorCx,
+                        anchorCz,
                         input.vanillaRdChunks(),
                         input.maxAllowedLod(),
                         input.lodRingRadiiBlocks(),
@@ -1119,6 +1176,36 @@ public final class FrameVramAuditAnalyzer {
                 lodIntegrity);
     }
 
+    private static boolean isMacroSlotInsideLiveRd(
+            int originSx,
+            int originSz,
+            int span,
+            double anchorX,
+            double anchorZ,
+            int anchorCx,
+            int anchorCz,
+            int insideRdMaxCheb,
+            double insideRdMaxEuclidean,
+            Map<Long, ColumnAuditInfo> colByKey) {
+        for (int dz = 0; dz < span; dz++) {
+            int colZ = originSz + dz;
+            for (int dx = 0; dx < span; dx++) {
+                int colX = originSx + dx;
+                int cheb = Math.max(Math.abs(colX - anchorCx), Math.abs(colZ - anchorCz));
+                if (cheb > insideRdMaxCheb
+                        || Math.hypot((colX * 16.0 + 8.0) - anchorX, (colZ * 16.0 + 8.0) - anchorZ)
+                                > insideRdMaxEuclidean) {
+                    continue;
+                }
+                ColumnAuditInfo col = colByKey.get(PackedNodeKey.columnKey(0, colX, colZ));
+                if (col == null || (col.liveLoaded() && col.lightReady())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static int countInsideRdEvictedSections(
             List<ColumnAuditInfo> columns, int camCx, int camCz, int insideRdMaxCheb) {
         int evicted = 0;
@@ -1158,13 +1245,11 @@ public final class FrameVramAuditAnalyzer {
             AuditInput input,
             int camCx,
             int camCz,
+            Map<Long, ColumnAuditInfo> colByKey,
             Map<Long, Integer> colMinLod,
             Map<Long, Integer> colMaxSy) {
-        Map<Long, ColumnAuditInfo> colByKey =
-                new HashMap<>(Math.max(64, input.columns().size() * 2));
         double minLiveSurfaceY = Double.POSITIVE_INFINITY;
         for (ColumnAuditInfo c : input.columns()) {
-            colByKey.put(PackedNodeKey.columnKey(0, c.chunkX(), c.chunkZ()), c);
             if (c.liveLoaded()
                     && c.topNonAirSy() != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y) {
                 minLiveSurfaceY = Math.min(minLiveSurfaceY, c.topNonAirSy() * 16.0);
@@ -1407,11 +1492,16 @@ public final class FrameVramAuditAnalyzer {
                                             maxX,
                                             maxY,
                                             perimLod0,
-                                            perimMacro)
-                                    || isUnloadedVirginFrontierWindow(
-                                            frontierCtx, queue, qTail, w, h));
+                                            perimMacro));
+            boolean unloadedFrontierCluster =
+                    !foliageCanopyWindow
+                            && count
+                                    >= (isMoat
+                                            ? MIN_SEAM_MOAT_CLUSTER_PIXELS
+                                            : areaScaledInteriorMin)
+                            && isUnloadedVirginFrontierWindow(frontierCtx, queue, qTail, w, h);
             int minPixels = isMoat ? MIN_SEAM_MOAT_CLUSTER_PIXELS : areaScaledInteriorMin;
-            if (count < minPixels || foliageCanopyWindow) {
+            if (count < minPixels || foliageCanopyWindow || unloadedFrontierCluster) {
                 pinholePixels += count;
             } else {
                 if (isMoat) {
@@ -1440,7 +1530,7 @@ public final class FrameVramAuditAnalyzer {
         if (ctx == null || pixelCount <= 0) {
             return false;
         }
-        int step = Math.max(1, pixelCount / 24);
+        int step = Math.max(1, pixelCount / 36);
         for (int i = 0; i < pixelCount; i += step) {
             int idx = clusterPixels[i];
             if (!isRayExitingToVirginFrontier(ctx, w, h, idx % w, idx / w)) {
@@ -1461,14 +1551,32 @@ public final class FrameVramAuditAnalyzer {
         double dy = ray.dirY();
         double dz = ray.dirZ();
         double horizLen = Math.hypot(dx, dz);
+        boolean undersideUpRay = ctx.camY() < -64.0 && dy > 0.02;
         if (horizLen < 1e-5) {
+            if (undersideUpRay) {
+                int eyeCx = Math.floorDiv((int) Math.floor(ctx.camX()), 16);
+                int eyeCz = Math.floorDiv((int) Math.floor(ctx.camZ()), 16);
+                long ck = PackedNodeKey.columnKey(0, eyeCx, eyeCz);
+                ColumnAuditInfo info = ctx.colByKey().get(ck);
+                return info != null
+                        && !info.liveLoaded()
+                        && !info.hasVclodData()
+                        && !info.serverChunkGenerated()
+                        && ctx.colMinLod().get(ck) == null;
+            }
             return dy > 0.0;
         }
         int rd = ctx.vanillaRdChunks();
-        int frontierScanMaxCheb = Math.min(rd + 4, 40);
+        int frontierScanMaxCheb = Math.min(Math.max(rd + 24, 48), 64);
         double maxReachBlocks = (frontierScanMaxCheb + 2) * 16.0;
         double tEnd;
-        if (dy < -0.02) {
+        if (undersideUpRay) {
+            double tTop = (ctx.surfaceFloorY() + 32.0 - ctx.camY()) / dy;
+            tEnd =
+                    (Double.isFinite(tTop) && tTop > 0.0)
+                            ? Math.min(tTop, maxReachBlocks / horizLen)
+                            : (maxReachBlocks / horizLen);
+        } else if (dy < -0.02) {
             double tGround = (ctx.surfaceFloorY() - ctx.camY()) / dy;
             if (!Double.isFinite(tGround) || tGround <= 0.0) {
                 return false;
@@ -1478,8 +1586,8 @@ public final class FrameVramAuditAnalyzer {
             tEnd = maxReachBlocks / horizLen;
         }
 
-        int cx = ctx.camCx();
-        int cz = ctx.camCz();
+        int cx = Math.floorDiv((int) Math.floor(ctx.camX()), 16);
+        int cz = Math.floorDiv((int) Math.floor(ctx.camZ()), 16);
         int stepX = dx >= 0.0 ? 1 : -1;
         int stepZ = dz >= 0.0 ? 1 : -1;
         double tDeltaX = Math.abs(dx) > 1e-9 ? 16.0 / Math.abs(dx) : Double.POSITIVE_INFINITY;
@@ -1494,7 +1602,7 @@ public final class FrameVramAuditAnalyzer {
         double tPrev = 0.0;
         boolean enteredVirgin = false;
         boolean groundHitInVirgin = false;
-        for (int iter = 0; iter < 96 && tPrev < tEnd; iter++) {
+        for (int iter = 0; iter < 192 && tPrev < tEnd; iter++) {
             double tNext = Math.min(Math.min(tMaxX, tMaxZ), tEnd);
             double yEnter = ctx.camY() + dy * tPrev;
             double yExit = ctx.camY() + dy * tNext;
@@ -1509,40 +1617,12 @@ public final class FrameVramAuditAnalyzer {
 
             boolean outsideInnerLive =
                     cheb > rd || (cheb == rd && (dcx * dcx + dcz * dcz) > rd * rd);
-            if (info != null) {
-                if (info.liveLoaded()) {
-                    if (info.topNonAirSy() != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y) {
-                        Integer vramMaxSy = ctx.colMaxSy().get(colKey);
-                        // Live MC corner columns outside cylindrical R0 (e.g. cheb==rd with
-                        // r^2>rd^2) are
-                        // rendered at LOD>=1 from .vclod, which legitimately omits 0-voxel
-                        // decorative tops
-                        // (such as 1-layer snow at topNonAirSy while topNonAirSy-1 terrain IS
-                        // resident).
-                        boolean macroEdgeCoversColumn =
-                                outsideInnerLive
-                                        && vramLod != null
-                                        && vramLod >= 1
-                                        && vramMaxSy != null
-                                        && vramMaxSy >= info.topNonAirSy() - 1;
-                        if (vramLod == null
-                                || vramMaxSy == null
-                                || (!macroEdgeCoversColumn && vramMaxSy < info.topNonAirSy())) {
-                            return false;
-                        }
-                    }
-                    if (minRayY < ctx.surfaceFloorY() && !enteredVirgin) {
-                        return false;
-                    }
-                } else if (info.hasVclodData()) {
-                    if (vramLod == null) {
-                        return false;
-                    }
-                } else if (info.inActiveTrail() && info.serverChunkGenerated()) {
-                    return false;
-                }
-            }
-
+            boolean explicitlyUngenerated =
+                    info != null
+                            && !info.liveLoaded()
+                            && !info.hasVclodData()
+                            && !info.serverChunkGenerated()
+                            && vramLod == null;
             boolean isTrulyVirgin =
                     (info == null
                                     || (!info.liveLoaded()
@@ -1550,18 +1630,61 @@ public final class FrameVramAuditAnalyzer {
                                             && (!info.inActiveTrail()
                                                     || !info.serverChunkGenerated())))
                             && vramLod == null;
-            if (outsideInnerLive && isTrulyVirgin) {
-                if (!enteredVirgin) {
-                    if (cheb > frontierScanMaxCheb || maxRayY < ctx.surfaceFloorY()) {
+
+            if (undersideUpRay) {
+                if (maxRayY >= -64.0) {
+                    if (info != null && (info.liveLoaded() || info.hasVclodData())) {
                         return false;
                     }
-                    enteredVirgin = true;
+                    if (explicitlyUngenerated || (outsideInnerLive && isTrulyVirgin)) {
+                        enteredVirgin = true;
+                    } else if (!enteredVirgin) {
+                        return false;
+                    }
                 }
-                if (tNext >= tEnd - 1e-4) {
-                    groundHitInVirgin = true;
+            } else {
+                if (info != null) {
+                    if (info.liveLoaded()) {
+                        if (info.topNonAirSy()
+                                != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y) {
+                            Integer vramMaxSy = ctx.colMaxSy().get(colKey);
+                            boolean macroEdgeCoversColumn =
+                                    outsideInnerLive
+                                            && vramLod != null
+                                            && vramLod >= 1
+                                            && vramMaxSy != null
+                                            && vramMaxSy >= info.topNonAirSy() - 1;
+                            if (vramLod == null
+                                    || vramMaxSy == null
+                                    || (!macroEdgeCoversColumn && vramMaxSy < info.topNonAirSy())) {
+                                return false;
+                            }
+                        }
+                        if (minRayY < ctx.surfaceFloorY() && !enteredVirgin) {
+                            return false;
+                        }
+                    } else if (info.hasVclodData()) {
+                        if (vramLod == null) {
+                            return false;
+                        }
+                    } else if (info.inActiveTrail() && info.serverChunkGenerated()) {
+                        return false;
+                    }
                 }
-            } else if (tNext >= tEnd - 1e-4 && dy < -0.02) {
-                return false;
+
+                if (explicitlyUngenerated || (outsideInnerLive && isTrulyVirgin)) {
+                    if (!enteredVirgin) {
+                        if (cheb > frontierScanMaxCheb || maxRayY < ctx.surfaceFloorY()) {
+                            return false;
+                        }
+                        enteredVirgin = true;
+                    }
+                    if (tNext >= tEnd - 1e-4) {
+                        groundHitInVirgin = true;
+                    }
+                } else if (tNext >= tEnd - 1e-4 && dy < -0.02) {
+                    return false;
+                }
             }
 
             tPrev = tNext;
@@ -1572,6 +1695,9 @@ public final class FrameVramAuditAnalyzer {
                 tMaxZ += tDeltaZ;
                 cz += stepZ;
             }
+        }
+        if (undersideUpRay) {
+            return enteredVirgin;
         }
         return enteredVirgin && (dy >= -0.02 || groundHitInVirgin);
     }

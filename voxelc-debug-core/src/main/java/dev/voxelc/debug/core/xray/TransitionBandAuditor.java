@@ -23,8 +23,10 @@ final class TransitionBandAuditor {
             double camX,
             double camY,
             double camZ,
-            int camCx,
-            int camCz,
+            double anchorX,
+            double anchorZ,
+            int anchorCx,
+            int anchorCz,
             int vanillaRdChunks,
             double r0XzBlocks,
             float[] frustumPlanes,
@@ -67,10 +69,12 @@ final class TransitionBandAuditor {
         List<FrameVramAuditAnalyzer.ColumnDefect> defects = new ArrayList<>();
 
         for (FrameVramAuditAnalyzer.ColumnAuditInfo col : columns) {
-            int cheb = Math.max(Math.abs(col.chunkX() - camCx), Math.abs(col.chunkZ() - camCz));
+            int cheb =
+                    Math.max(Math.abs(col.chunkX() - anchorCx), Math.abs(col.chunkZ() - anchorCz));
             double colCenterHDist =
                     Math.hypot(
-                            (col.chunkX() * 16.0 + 8.0) - camX, (col.chunkZ() * 16.0 + 8.0) - camZ);
+                            (col.chunkX() * 16.0 + 8.0) - anchorX,
+                            (col.chunkZ() * 16.0 + 8.0) - anchorZ);
             boolean strictlyInsideCylindricalRd =
                     cheb <= insideRdMaxCheb && colCenterHDist <= insideRdMaxEuclidean;
             if (col.liveLoaded() && !col.lightReady()) {
@@ -83,7 +87,7 @@ final class TransitionBandAuditor {
                     !col.liveLoaded()
                             && !col.hasVclodData()
                             && !col.serverChunkGenerated()
-                            && (inBand || col.inActiveTrail());
+                            && (cheb <= maxBand || col.inActiveTrail());
             boolean unbakedMoatCandidate =
                     !col.liveLoaded()
                             && !col.hasVclodData()

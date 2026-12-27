@@ -667,6 +667,9 @@ public final class CutSetMaskSolver {
                         directive,
                         hasZoomCleanup,
                         dataSource.readableDataVersion())) {
+            if (pacing.hasPendingCoarsenWork(camera, radii)) {
+                pendingWork[0] = true;
+            }
             return zoomExtraCount;
         }
         List<CoarsenColumnGroup> coarsenGroups =
@@ -711,6 +714,11 @@ public final class CutSetMaskSolver {
             }
             if (!CutSetColumnAtomicityPlanner.isCoarsenColumnGroupComplete(
                     group, camera, cache, retireSet, unhideSet)) {
+                if (group.distanceEligible()
+                        && pacing != null
+                        && pacing.dormantCoarsenRemainingInCycle() > 0) {
+                    pendingWork[0] = true;
+                }
                 continue;
             }
             if (retiredByCoarsen >= pressureRetireNeeded
@@ -761,11 +769,13 @@ public final class CutSetMaskSolver {
             }
         }
         if (pacing != null) {
-            if (pacing.dormantCoarsenRemainingInCycle() > 0
+            boolean needsFollowup = coarsenTruncated || coarsenOps > 0;
+            if (needsFollowup
+                    || pacing.dormantCoarsenRemainingInCycle() > 0
                     || (pacing.coarsenRemainingInCycle() > 0 && !pacing.isFastFlightActive())) {
                 pendingWork[0] = true;
             }
-            pacing.recordCoarsenSweep(camera, radii, coarsenTruncated);
+            pacing.recordCoarsenSweep(camera, radii, needsFollowup);
         }
         return zoomExtraCount;
     }
@@ -1085,7 +1095,7 @@ public final class CutSetMaskSolver {
                         hideSet);
         List<RefineColumnGroup> groups =
                 CutSetTreeQueries.groupRefineCandidatesByColumn(candidates);
-        int[] counters = {budget, physicalBudget, currentZoomExtra, 0};
+        int[] counters = {budget, physicalBudget, currentZoomExtra, 0, 0};
         boolean[] refinePending = {false};
         boolean[] refineAsyncLoadPending = {false};
         boolean immediateBacklog = false;
@@ -1155,6 +1165,7 @@ public final class CutSetMaskSolver {
         if (pacing != null) {
             boolean retryNextFrame =
                     immediateBacklog
+                            || counters[4] != 0
                             || sliceRemaining
                             || uploads.size() > beforeRefineUploads
                             || (refinePending[0]
@@ -1356,6 +1367,7 @@ public final class CutSetMaskSolver {
                 (uploads.isEmpty() || allowFirstStructuralAtomic) ? counters[1] : counters[0];
         if (groupUploads.size() > maxAtomicRefine) {
             pendingWork[0] = true;
+            counters[4] = 1;
             return;
         }
         if (groupZoomSlots > 0

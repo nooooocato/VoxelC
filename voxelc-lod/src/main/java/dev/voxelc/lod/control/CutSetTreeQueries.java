@@ -651,7 +651,7 @@ final class CutSetTreeQueries {
                     continue;
                 }
             }
-            if (!seenKeys.add(parent.tieredKey)) {
+            if (seenKeys.contains(parent.tieredKey)) {
                 continue;
             }
             if (!parent.hiddenEmptyRefined
@@ -664,6 +664,7 @@ final class CutSetTreeQueries {
             if (descScratch.isEmpty()) {
                 continue;
             }
+            seenKeys.add(parent.tieredKey);
             candidates.add(
                     new CutSetMaskSolver.CoarsenCandidate(
                             parent,
@@ -864,8 +865,10 @@ final class CutSetTreeQueries {
         descScratch.clear();
         collectNonRetiredDescendants(e.tieredKey, cache, retireSet, descScratch);
         if (descScratch.isEmpty()) {
-            if (e.hiddenEmptyRefined && e.childCount == 0 && distanceEligible) {
-                return new CutSetMaskSolver.CoarsenCandidate(e, dist, 0, false, true);
+            if (e.hiddenEmptyRefined
+                    && e.childCount == 0
+                    && (distanceEligible || directive.targetRetireSlots() > 0)) {
+                return new CutSetMaskSolver.CoarsenCandidate(e, dist, 0, false, distanceEligible);
             }
             return null;
         }

@@ -392,28 +392,21 @@ public final class CutSetMaskSolver {
                 uploads,
                 plannedUploads,
                 pendingWork);
-        if (pacing == null
-                ? dataRevisionChanged
-                : pacing.shouldRefreshUpdatedSuperNodes(dataRev, dataRevisionChanged)) {
-            boolean done =
-                    CutSetCowReplacementPlanner.refreshUpdatedSuperNodesInPlace(
-                            frameIndex,
-                            cache,
-                            dataSource,
-                            retireSet,
-                            unhideSet,
-                            hideSet,
-                            uploads,
-                            plannedUploads,
-                            uploadedKeySet,
-                            pendingWork);
-            if (pacing != null) {
-                pacing.recordSuperRefresh(dataRev, done);
-            }
-        }
-
-        // Phase 5: Urgent RD-edge splits & missing-sibling fills (uses ClipDerivedChildBuilder when
-        // native L1 absent).
+        CutSetCowReplacementPlanner.refreshUpdatedSuperNodesInPlace(
+                frameIndex,
+                cache,
+                dataSource,
+                dataRev,
+                dataRevisionChanged,
+                pacing,
+                retireSet,
+                unhideSet,
+                hideSet,
+                uploads,
+                plannedUploads,
+                uploadedKeySet,
+                pendingWork);
+        // Phase 5: Urgent RD-edge splits & missing-sibling fills.
         int physicalBudget = Math.max(0, physicalSlotHeadroom);
         int pacedBudget =
                 directive.admissionPaused()
@@ -665,7 +658,12 @@ public final class CutSetMaskSolver {
                         && (!camera.zoomActive()
                                 || zoomExtraCount > LodDesiredField.MAX_EXTRA_ZOOM_SLOTS);
         if (pacing != null
-                && !pacing.shouldRunFullCoarsenSweep(camera, radii, directive, hasZoomCleanup)) {
+                && !pacing.shouldRunFullCoarsenSweep(
+                        camera,
+                        radii,
+                        directive,
+                        hasZoomCleanup,
+                        dataSource.readableDataVersion())) {
             return zoomExtraCount;
         }
         List<CoarsenColumnGroup> coarsenGroups =

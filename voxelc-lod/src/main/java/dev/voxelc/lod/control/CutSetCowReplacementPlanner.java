@@ -210,10 +210,13 @@ final class CutSetCowReplacementPlanner {
      * (e.g., folding newly archived child {@code L1} columns into a partial {@code L2} ocean/cliff
      * block).
      */
-    static boolean refreshUpdatedSuperNodesInPlace(
+    static void refreshUpdatedSuperNodesInPlace(
             long frameIndex,
             PyramidResidencyCache cache,
             PyramidDataSource dataSource,
+            long dataRev,
+            boolean dataRevisionChanged,
+            CutSetSolverPacingState pacing,
             PrimitiveLongHashSet retireSet,
             PrimitiveLongHashSet unhideSet,
             PrimitiveLongHashSet hideSet,
@@ -221,6 +224,11 @@ final class CutSetCowReplacementPlanner {
             List<CutSetMaskSolver.PlannedUpload> plannedUploads,
             PrimitiveLongHashSet uploadedKeySet,
             boolean[] pendingWork) {
+        if (pacing == null
+                ? !dataRevisionChanged
+                : !pacing.shouldRefreshUpdatedSuperNodes(dataRev, dataRevisionChanged)) {
+            return;
+        }
         int refreshed = 0;
         boolean capped = false;
         for (PyramidResidencyCache.NodeEntry e : cache.allEntries()) {
@@ -262,7 +270,9 @@ final class CutSetCowReplacementPlanner {
             preserveDormantHiddenOnCowReplace(e, unhideSet, hideSet);
             refreshed++;
         }
-        return !capped;
+        if (pacing != null) {
+            pacing.recordSuperRefresh(dataRev, !capped, refreshed > 0);
+        }
     }
 
     static void pruneUploadsUnderRetiredAncestors(

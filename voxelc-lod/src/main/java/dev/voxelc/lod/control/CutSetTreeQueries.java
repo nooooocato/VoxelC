@@ -284,6 +284,7 @@ final class CutSetTreeQueries {
                             completedCols,
                             blockedColumns,
                             candidates,
+                            pendingWork,
                             outScan);
             dormantScanned = outScan[0];
             budgetHit = outScan[1] != 0;
@@ -367,8 +368,11 @@ final class CutSetTreeQueries {
             PrimitiveLongHashSet completedCols,
             PrimitiveLongHashSet blockedColumns,
             List<CutSetMaskSolver.CoarsenCandidate> candidates,
+            boolean[] pendingWork,
             int[] outScan) {
         int dormantScanned = 0;
+        boolean[] deferredByCoverage =
+                pacing != null ? pacing.coarsenDeferredScratch : new boolean[1];
         for (; dormantScanned < dormantCap; dormantScanned++) {
             if (scanBudgetNs > 0L
                     && dormantScanned >= checkFloor
@@ -399,16 +403,10 @@ final class CutSetTreeQueries {
                 continue;
             }
             if (hasAnyL0Overlap(e.canonicalKey, mask, dataSource)) {
-                if (blockedColumns == null) {
-                    blockedColumns =
-                            pacing != null
-                                    ? pacing.acquireBlockedCols()
-                                    : new PrimitiveLongHashSet(8);
-                }
-                blockedColumns.add(
-                        CutSetMaskSolver.horizontalColumnGroupKey(e.canonicalKey, false));
+                blockedColumns = addBlockedColumn(blockedColumns, pacing, e.canonicalKey);
                 continue;
             }
+            deferredByCoverage[0] = false;
             CutSetMaskSolver.CoarsenCandidate cand =
                     evaluateCoarsenEntry(
                             e,
@@ -420,8 +418,14 @@ final class CutSetTreeQueries {
                             directive,
                             descScratch,
                             desiredScratch,
-                            retireSet);
+                            retireSet,
+                            pacing,
+                            pendingWork,
+                            deferredByCoverage);
             if (cand == null) {
+                if (deferredByCoverage[0]) {
+                    blockedColumns = addBlockedColumn(blockedColumns, pacing, e.canonicalKey);
+                }
                 continue;
             }
             candidates.add(cand);
@@ -441,6 +445,9 @@ final class CutSetTreeQueries {
                                     dataSource,
                                     dataRev,
                                     directive,
+                                    pacing,
+                                    pendingWork,
+                                    deferredByCoverage,
                                     descScratch,
                                     desiredScratch,
                                     retireSet,
@@ -450,13 +457,7 @@ final class CutSetTreeQueries {
                                     seenKeys,
                                     candidates);
                     if (blocked) {
-                        if (blockedColumns == null) {
-                            blockedColumns =
-                                    pacing != null
-                                            ? pacing.acquireBlockedCols()
-                                            : new PrimitiveLongHashSet(8);
-                        }
-                        blockedColumns.add(colKey);
+                        blockedColumns = addBlockedColumn(blockedColumns, pacing, e.canonicalKey);
                     }
                 }
             }
@@ -742,6 +743,36 @@ final class CutSetTreeQueries {
             PrimitiveLongList descScratch,
             LodDesiredField.MutableDesiredNodeResult desiredScratch,
             PrimitiveLongHashSet retireSet) {
+        return evaluateCoarsenEntry(
+                e,
+                cache,
+                camera,
+                radii,
+                dataSource,
+                dataRev,
+                directive,
+                descScratch,
+                desiredScratch,
+                retireSet,
+                null,
+                null,
+                null);
+    }
+
+    private static CutSetMaskSolver.CoarsenCandidate evaluateCoarsenEntry(
+            PyramidResidencyCache.NodeEntry e,
+            PyramidResidencyCache cache,
+            LodDesiredField.CameraFieldInput camera,
+            LodDesiredField.BaselineRingRadii radii,
+            PyramidDataSource dataSource,
+            long dataRev,
+            DualWatermarkPressureController.ControlDirective directive,
+            PrimitiveLongList descScratch,
+            LodDesiredField.MutableDesiredNodeResult desiredScratch,
+            PrimitiveLongHashSet retireSet,
+            CutSetSolverPacingState pacing,
+            boolean[] pendingWork,
+            boolean[] outDeferredByCoverage) {
         evaluateEntryWithDataInto(camera, radii, e, dataSource, dataRev, desiredScratch);
         double dist = desiredScratch.nearestDistMeters;
         boolean distanceEligible;
@@ -778,6 +809,18 @@ final class CutSetTreeQueries {
                 && directive.targetRetireSlots() == 0
                 && !CutSetFallbackHandoffPlanner.superNodeCoversAllResidentChildrenForCoarsen(
                         e, cache, dataSource, retireSet, descScratch)) {
+            if (outDeferredByCoverage != null) {
+                outDeferredByCoverage[0] = true;
+            }
+            if (pacing != null) {
+                pacing.markCoarsenDeferredByCoverage(dataRev);
+            }
+            if (pendingWork != null
+                    && dataSource.hasNodeData(e.canonicalKey, e.tier)
+                    && Math.max(0, dataSource.estimatedVoxelQuads(e.canonicalKey, e.tier))
+                            != e.estimatedVoxelQuads) {
+                pendingWork[0] = true;
+            }
             return null;
         }
         descScratch.clear();
@@ -795,6 +838,20 @@ final class CutSetTreeQueries {
                 e, dist, descScratch.size(), anyZoomChild, distanceEligible);
     }
 
+    private static PrimitiveLongHashSet addBlockedColumn(
+            PrimitiveLongHashSet blockedColumns,
+            CutSetSolverPacingState pacing,
+            long canonicalKey) {
+        PrimitiveLongHashSet cols =
+                blockedColumns != null
+                        ? blockedColumns
+                        : (pacing != null
+                                ? pacing.acquireBlockedCols()
+                                : new PrimitiveLongHashSet(8));
+        cols.add(CutSetMaskSolver.horizontalColumnGroupKey(canonicalKey, false));
+        return cols;
+    }
+
     private static boolean completeSiblingNyCoarsen(
             PyramidResidencyCache.NodeEntry seed,
             PyramidResidencyCache cache,
@@ -804,6 +861,9 @@ final class CutSetTreeQueries {
             PyramidDataSource dataSource,
             long dataRev,
             DualWatermarkPressureController.ControlDirective directive,
+            CutSetSolverPacingState pacing,
+            boolean[] pendingWork,
+            boolean[] deferredByCoverage,
             PrimitiveLongList descScratch,
             LodDesiredField.MutableDesiredNodeResult desiredScratch,
             PrimitiveLongHashSet retireSet,
@@ -842,6 +902,7 @@ final class CutSetTreeQueries {
             if (seenKeys.contains(sibTiered)) {
                 continue;
             }
+            deferredByCoverage[0] = false;
             CutSetMaskSolver.CoarsenCandidate sibCand =
                     evaluateCoarsenEntry(
                             sib,
@@ -853,10 +914,15 @@ final class CutSetTreeQueries {
                             directive,
                             descScratch,
                             desiredScratch,
-                            retireSet);
+                            retireSet,
+                            pacing,
+                            pendingWork,
+                            deferredByCoverage);
             if (sibCand != null) {
                 seenKeys.add(sibTiered);
                 candidates.add(sibCand);
+            } else if (deferredByCoverage[0]) {
+                return true;
             }
         }
         return false;

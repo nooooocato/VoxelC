@@ -1,0 +1,29 @@
+# Plan: Domain-Scoped E2A, Auto-Escalation & Full Live Baseline Green
+
+## Phase 1 — Domain-Scoped E2A, Auto-Escalation, SOP/CLI Hygiene & Testbench Isolation
+- [ ] **M1.1 [高危独立红锁 / TDD]** 升级 `e2a-plan` 分域分类器、`e2a-run --profile / --full / --auto-escalate`、跨通道结构化 `escalation` 路标与 `verify-verdict` diff-vs-profile 防偷跑核验（覆盖 `OFFLINE` / `SHADER_OPTICS` / `STREAM1_ENTITY` / `LOD_STREAMING` / `SYNC_GRAPH` / `PERF_HOTPATH` / `FULL` 与 fail-closed）。
+  - *不变量*：未知顶层路径或跨 `>=3` 域自动回退 `FULL`；`verify-verdict` 对覆盖不全的专项绿签机械拒签；`--full` 始终可强制升满。
+  - *验证*：`node ./scripts/run-gradle.mjs :voxelc-debug-core:test` + `npm run e2a:plan` 多路径冒烟。
+- [ ] **M1.2 [低风险直出]** 清理 SOP/CLI 磨砂与测试台 `z=2512` 孤岛污染：修复 `FreeCamExplorerCommand` `auditPassed` 与 `failureReasons` 矛盾、`xray --pixels` 支持 `:`/`|` 分隔与 PowerShell 引号示例、`ClientCaptureService` `handCaptureReason` 显式诊断、`RenderTestbenchBuilder` / 测试台背景隔离，同步更新 `kratos/PROTOCOL.md §4.3/§5`、`kratos/guides/visual-playtest.md` 与 `.agents/skills/voxelc-render-debug/SKILL.md`。
+  - *验证*：`npm run verify` + 独立干净上下文冷测（白盒实操 + 轻红队查分域绕过，按 `agentic-core` / `skill-taste`）。
+
+## Phase 2 — Ocean Water Transparency, Midnight Attenuation & Modest Kelp Survival
+- [ ] **M2.1 [TDD + 实机视觉验证]** 校准 `raster_translucent.slang` + `blit_voxel.slang` 海洋光学透射（近中距贴近原版通透度、远处 LOD 1+ 保持实心宏水且 `L0↔L1` 无接缝断层、午夜随天空光自然压暗）与 `SUBMERGED_FLORA` 克制存活距离调优（不拉高远距海带性能开销）。
+  - *不变量*：`<= 64 VGPR`、`Local Memory == 0 B`、`0` Spill、`0` VVL、`B1` & `lodWaterSeam` 全绿。
+  - *验证*：`node ./scripts/run-gradle.mjs :voxelc-core:test gpuSmoke` + 用新分域 `SHADER_OPTICS` 实跑 `terrain_canopy`（昼/夜）与 `lodWaterSeam` 对账。
+
+## Phase 3 — Lane-2 `submergedSeafloor` `ringMis=1 / mixed=1` Root-Cause Fix
+- [ ] **M3.1 [红绿 TDD]** 定位 `slot=7601 (sx=0, sy=4, sz=25, lod=1, cheb=34)` 瞬移后单槽 `mixedLodColumnCount=1, lodRingMismatchSlotCount=1` 根因，先落盘复现单测见红，再串行单写者根治（若触及 `>= 1,500L` 控制器守净 `<= 0` LOC），并跑通 `ResidencyFuzzOracle`、`Full512cSkySliceQuiescenceTest`、`Fine1mLruDowngradePreserves2mTerrainTest` 与 `L1.5 replayTrace`。
+  - *验证*：全量冷启动 Lane-2 `e2a-run --profile full --nonce <uuid>` + `verify-verdict` 100% PASS（5 场景全绿、`0` VVL、`teardownVerified=true`）。
+
+## Phase 4 — Lane-4 `90 m/s` `seamMoat` & `rtVoxelCP99Ms <= 1.5 ms` Fix
+- [ ] **M4.1 [Spike 采样 + 红绿 TDD]** 先用 `e2a-live --jfr-out` 采集真机 JFR 锁定 `rtVoxelCP99Ms`（`2.240 ms -> <= 1.5 ms`）前 5% 慢帧根因，同时定位 `90 m/s` 前飞 `e2a_live_fast_fwd` `240 px` `seamMoat`（`unlitLiveColumns=3`）接缝根因；写复现单测/契约测试见红后逐项根治并验证零回归。
+  - *不变量*：严禁触碰 `tools/E2aGateThresholds.java`；`1% Low >= 60`、`rtVoxelCP99Ms <= 1.5 ms`、`fastFlightFwdHoles == 0`、`spikes > 50 ms == 0`、`0` Spill / `<= 64 VGPR`。
+  - *验证*：全量 `L1.5 replayTrace` + `gpuSmoke` + 完整签收级 Lane-4 `e2a-live --mode warm --nonce <uuid>` + `verify-verdict` 100% PASS。
+
+## Phase 5 — Final Full-Suite Gate, Cold 6-Axis Review & Final Cold `visual-playtest`
+- [ ] **M5.1 [终局验真]** 全量 `npm run verify`、`replayTrace`、`gpuSmoke`、全量冷启动 `e2a-run` + `verify-verdict`、全量 `e2a-live` + `verify-verdict`；派独立冷审做 6 轴审查，并派独立零源码冷 `playtester` 实跑复验海洋昼/夜、海带、测试台洁净度与远景无回归（终局不自动归档，备齐报告交人类签字）。
+
+---
+### Phase Checkpoints & Handoff Log
+*(每 Phase 冷验后追加交接快照与 `[checkpoint: <7-char-sha>]`)*

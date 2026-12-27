@@ -1609,6 +1609,53 @@ final class CutSetSolverRtPacingTest {
     }
 
     @Test
+    void calmInterleavedPhase6BudgetDeductsPriorUrgentUploadsToAvoidApplyDeltaBursts() {
+        CutSetSolverPacingState pacing = new CutSetSolverPacingState();
+        long futureDeadline = System.nanoTime() + 5_000_000L;
+
+        pacing.setCruiseSolverPhase(CutSetSolverPacingState.CruiseSolverPhase.REFINE_AND_RETENTION);
+        assertEquals(
+                CutSetSolverPacingState.WARM_INTERLEAVE_CRUISE_PHASE6_UPLOAD_CAP,
+                pacing.capWarmPhase6Budget(64, futureDeadline, false, 0));
+        assertEquals(
+                2,
+                pacing.capWarmPhase6Budget(
+                        64,
+                        futureDeadline,
+                        false,
+                        CutSetSolverPacingState.WARM_INTERLEAVE_CRUISE_PHASE6_UPLOAD_CAP - 2));
+        assertEquals(
+                0,
+                pacing.capWarmPhase6Budget(
+                        64,
+                        futureDeadline,
+                        false,
+                        CutSetSolverPacingState.WARM_INTERLEAVE_CRUISE_PHASE6_UPLOAD_CAP + 4),
+                "Calm interleaved tick with >= cap urgent handoff uploads must defer Phase-6 work");
+        assertTrue(
+                pacing.shouldDeferRefineForCruisePhaseOrBudget(
+                        false,
+                        false,
+                        CutSetSolverPacingState.WARM_INTERLEAVE_CRUISE_PHASE6_UPLOAD_CAP,
+                        System.nanoTime(),
+                        futureDeadline),
+                "Calm interleaved tick already at upload cap must defer refinement to next tick");
+        assertFalse(
+                pacing.shouldDeferRefineForCruisePhaseOrBudget(
+                        false, false, 0, System.nanoTime(), futureDeadline),
+                "Calm interleaved tick with 0 prior uploads must run refinement normally");
+
+        // Zoom and FULL phase remain unaffected by calm upload deduction.
+        assertEquals(
+                CutSetSolverPacingState.WARM_SPRINT_PHASE6_UPLOAD_CAP,
+                pacing.capWarmPhase6Budget(64, futureDeadline, true, 16));
+        pacing.setCruiseSolverPhase(CutSetSolverPacingState.CruiseSolverPhase.FULL);
+        assertEquals(
+                CutSetSolverPacingState.WARM_CRUISE_PHASE6_UPLOAD_CAP,
+                pacing.capWarmPhase6Budget(64, futureDeadline, false, 16));
+    }
+
+    @Test
     void pure2mWorldsSkipFine1mCoarsenAndRefineScansInO1WithoutRamLoadInvalidation() {
         PyramidResidencyCache cache = new PyramidResidencyCache();
         for (int cx = 14; cx < 20; cx++) {
@@ -1726,5 +1773,26 @@ final class CutSetSolverRtPacingTest {
                 afterFirst,
                 hasFine1mLookups[0],
                 "Unrelated ramLoadGeneration bump must NOT invalidate already-loaded-in-RAM missingFine1mRev");
+
+        // 4) Passing maxFine1mUploads==0 skips fine1m probes in O(1), and positive warm caps bound
+        // collected fine1m candidates instead of scanning and allocating across the full slice.
+        int beforeZeroCap = hasFine1mLookups[0];
+        List<CutSetMaskSolver.RefineCandidate> zeroCap =
+                CutSetTreeQueries.collectRefineCandidates(
+                        cache,
+                        c,
+                        radii,
+                        ds,
+                        ds.readableDataVersion(),
+                        pacing,
+                        0L,
+                        0,
+                        emptySet,
+                        emptySet);
+        assertTrue(zeroCap.isEmpty());
+        assertEquals(
+                beforeZeroCap,
+                hasFine1mLookups[0],
+                "maxFine1mUploads==0 must skip fine1m probes in O(1)");
     }
 }

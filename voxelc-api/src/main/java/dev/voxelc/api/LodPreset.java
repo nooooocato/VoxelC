@@ -58,8 +58,10 @@ public enum LodPreset {
         return liveLod0MaxRadiusChunks;
     }
 
+    private static final LodPreset[] VALUES = values();
+
     public static LodPreset fromOrdinal(int ordinal) {
-        for (LodPreset preset : values()) {
+        for (LodPreset preset : VALUES) {
             if (preset.configOrdinal == ordinal) {
                 return preset;
             }

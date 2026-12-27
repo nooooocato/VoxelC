@@ -514,10 +514,12 @@ final class AutomationActionDispatcher {
         int oy = optionalInt(req, "originY", host.defaultTestbenchOriginY());
         int oz = optionalInt(req, "originZ", 0);
         host.steadyCoordinator().markWorldMutated();
+        host.isolateTestbenchHorizon();
         RenderTestbenchBuilder.BuildResult res = host.testbenchBuilder().buildAt(ox, oy, oz);
         if (res.ok()) {
-            host.isolateTestbenchHorizon();
             host.bookmarkStore().registerPresets(res.bookmarks());
+        } else {
+            host.restoreTestbenchDiskArchive();
         }
         JsonObject out = new JsonObject();
         out.addProperty("ok", res.ok());
@@ -542,6 +544,7 @@ final class AutomationActionDispatcher {
     private CompletableFuture<String> handleRollback() {
         host.steadyCoordinator().markWorldMutated();
         WorldPuppetController.RollbackOutcome res = host.puppetController().rollbackAll();
+        host.restoreTestbenchDiskArchive();
         JsonObject out = new JsonObject();
         out.addProperty("ok", res.ok());
         out.addProperty("error", res.error());

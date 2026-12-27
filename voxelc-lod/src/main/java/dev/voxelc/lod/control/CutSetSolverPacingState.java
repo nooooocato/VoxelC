@@ -231,6 +231,7 @@ public final class CutSetSolverPacingState {
     final PrimitiveLongHashSet visitedHorizScratch = new PrimitiveLongHashSet(64);
     final PrimitiveLongHashSet visitedNodesScratch = new PrimitiveLongHashSet(128);
     final PrimitiveLongList dirtyNodesScratch = new PrimitiveLongList();
+    private final PrimitiveLongList primDescScratch = new PrimitiveLongList();
     private final PrimitiveLongHashSet hideSetScratch = new PrimitiveLongHashSet(16);
     private final PrimitiveLongHashSet unhideSetScratch = new PrimitiveLongHashSet(16);
     private final PrimitiveLongHashSet retireSetScratch = new PrimitiveLongHashSet(16);
@@ -1033,6 +1034,11 @@ public final class CutSetSolverPacingState {
         return blockedColsScratch;
     }
 
+    PrimitiveLongList acquirePrimDescScratch() {
+        primDescScratch.clear();
+        return primDescScratch;
+    }
+
     LodDesiredField.MutableDesiredNodeResult acquireRefineDesiredScratch() {
         return refineDesiredScratch;
     }
@@ -1042,6 +1048,17 @@ public final class CutSetSolverPacingState {
      * stay bounded.
      */
     int capWarmPhase6Budget(int budget, long solveDeadlineNanos, boolean zoomActive) {
+        return capWarmPhase6Budget(budget, solveDeadlineNanos, zoomActive, 0);
+    }
+
+    /**
+     * Caps per-frame Phase-6 admission budget on warm non-bootstrap frames, deducting uploads
+     * already queued by Phases 4/5 on calm interleaved cruise ticks so {@code applyDelta} never
+     * stacks urgent handoff swaps with Phase-6 root/refinement bursts on the same Render-Thread
+     * frame.
+     */
+    int capWarmPhase6Budget(
+            int budget, long solveDeadlineNanos, boolean zoomActive, int existingUploads) {
         if (cruiseSolverPhase == CruiseSolverPhase.L0_MASK_RECONCILE_ONLY) {
             return 0;
         }
@@ -1052,7 +1069,11 @@ public final class CutSetSolverPacingState {
         if (zoomActive || isSprintFlightBudgetOverrideActive()) {
             cap = WARM_SPRINT_PHASE6_UPLOAD_CAP;
         } else if (cruiseSolverPhase != CruiseSolverPhase.FULL) {
-            cap = WARM_INTERLEAVE_CRUISE_PHASE6_UPLOAD_CAP;
+            cap =
+                    Math.max(
+                            0,
+                            WARM_INTERLEAVE_CRUISE_PHASE6_UPLOAD_CAP
+                                    - Math.max(0, existingUploads));
         } else {
             cap = WARM_CRUISE_PHASE6_UPLOAD_CAP;
         }
@@ -1101,6 +1122,15 @@ public final class CutSetSolverPacingState {
         if (!zoomActive
                 && (cruiseSolverPhase == CruiseSolverPhase.COARSEN_AND_HANDOFF
                         || cruiseSolverPhase == CruiseSolverPhase.L0_MASK_RECONCILE_ONLY)) {
+            markRefineDeferred();
+            cruisePhaseDeferredRefines++;
+            return true;
+        }
+        if (!zoomActive
+                && !isFastFlightBudgetOverrideActive()
+                && cruiseSolverPhase != CruiseSolverPhase.FULL
+                && solveDeadlineNanos > 0L
+                && currentUploadCount >= WARM_INTERLEAVE_CRUISE_PHASE6_UPLOAD_CAP) {
             markRefineDeferred();
             cruisePhaseDeferredRefines++;
             return true;

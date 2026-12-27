@@ -37,6 +37,15 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
     private final ByteBuffer skyCloudFallbackScratch =
             ByteBuffer.allocateDirect(SkyAndCloudUniformsLayout.BYTE_SIZE)
                     .order(ByteOrder.LITTLE_ENDIAN);
+    private final ByteBuffer phase2ModeScratch =
+            ByteBuffer.allocateDirect(Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN).putInt(0, 2);
+    private final ByteBuffer zeroDispatchScratch =
+            ByteBuffer.allocateDirect(16)
+                    .order(ByteOrder.LITTLE_ENDIAN)
+                    .putInt(0, 0)
+                    .putInt(4, 1)
+                    .putInt(8, 1)
+                    .putInt(12, 0);
     private final float[] camMatScratch = new float[16];
     private final float[] invCamMatScratch = new float[16];
     private VulkanFrameExecutor.FrameRecordContext ctx;
@@ -293,36 +302,32 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
             VK10.vkCmdCopyBuffer(ctx.cmd(), setupCountBuf, setupCountBuf, copy);
             VK10.vkCmdFillBuffer(ctx.cmd(), tileCountsBuf, 0L, bin0ByteSize, 0);
 
-            ByteBuffer phase2Mode = stack.malloc(Integer.BYTES);
-            phase2Mode.putInt(0, 2);
             VK10.vkCmdUpdateBuffer(
-                    ctx.cmd(), uFrameBuf, FrameUniformsLayout.OFFSET_HIZ_PARAMS, phase2Mode);
+                    ctx.cmd(), uFrameBuf, FrameUniformsLayout.OFFSET_HIZ_PARAMS, phase2ModeScratch);
 
-            ByteBuffer zeroDispatch = stack.malloc(16);
-            zeroDispatch.putInt(0, 0).putInt(4, 1).putInt(8, 1).putInt(12, 0);
-            VK10.vkCmdUpdateBuffer(ctx.cmd(), indirectBuf, 0L, zeroDispatch);
+            VK10.vkCmdUpdateBuffer(ctx.cmd(), indirectBuf, 0L, zeroDispatchScratch);
             VK10.vkCmdUpdateBuffer(
                     ctx.cmd(),
                     indirectBuf,
                     VulkanFrameExecutor.indirectRasterLarrabeeCutoutOffset(
                             vr.sizing().hiZMipCount()),
-                    zeroDispatch);
+                    zeroDispatchScratch);
             VK10.vkCmdUpdateBuffer(
                     ctx.cmd(),
                     indirectBuf,
                     VulkanFrameExecutor.indirectRasterMicroCutoutOffset(vr.sizing().hiZMipCount()),
-                    zeroDispatch);
-            VK10.vkCmdUpdateBuffer(ctx.cmd(), indirectBuf, 32L, zeroDispatch);
+                    zeroDispatchScratch);
+            VK10.vkCmdUpdateBuffer(ctx.cmd(), indirectBuf, 32L, zeroDispatchScratch);
             VK10.vkCmdUpdateBuffer(
                     ctx.cmd(),
                     indirectBuf,
                     VulkanFrameExecutor.hiZBuildIndirectOffset(0),
-                    zeroDispatch);
+                    zeroDispatchScratch);
             VK10.vkCmdUpdateBuffer(
                     ctx.cmd(),
                     indirectBuf,
                     VulkanFrameExecutor.hiZBuildIndirectOffset(1),
-                    zeroDispatch);
+                    zeroDispatchScratch);
         }
     }
 

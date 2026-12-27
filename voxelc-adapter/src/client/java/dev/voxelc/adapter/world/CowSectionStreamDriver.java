@@ -19,6 +19,7 @@ import dev.voxelc.schema.meshing.SectionSnapshot;
 import dev.voxelc.schema.streaming.VoxelSectionView;
 import dev.voxelc.schema.world.BlockStateDescriptorTable;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
 import java.util.List;
@@ -91,10 +92,10 @@ public final class CowSectionStreamDriver {
     private static final long WARM_ROUND1_BREAK_BUDGET_NANOS = 160_000L;
 
     /**
-     * Bounded radial poll batch cap on warm moving frames (avoids scoring/cancelling 48 slots when
-     * 6-16 fit in budget).
+     * Bounded radial poll batch cap on warm moving frames (avoids scoring/cancelling excess slots
+     * when 4-8 fit in the 220 us warm snapshot budget).
      */
-    private static final int WARM_STEADY_POLL_BATCH_CAP = 16;
+    private static final int WARM_STEADY_POLL_BATCH_CAP = 8;
 
     /**
      * Extra poll rounds permitted while {@code dispatched < minSnapshots} to drain skipped
@@ -226,7 +227,7 @@ public final class CowSectionStreamDriver {
 
     private volatile VclodRegionDiskCache vclodDiskCache;
     private volatile ResidentSectionPredicate residentSectionPredicate;
-    private final Set<Long> unlitLoadedColumns = ConcurrentHashMap.newKeySet();
+    private final LongOpenHashSet unlitLoadedColumns = new LongOpenHashSet(64);
     private final Long2LongOpenHashMap unlitColumnFirstSeenStep = new Long2LongOpenHashMap(64);
     private final Set<Long> inFlightArchiveColumns = ConcurrentHashMap.newKeySet();
     private final LongOpenHashSet knownLightReadyColumns = new LongOpenHashSet(256);
@@ -676,7 +677,8 @@ public final class CowSectionStreamDriver {
     }
 
     public boolean isColumnWaitingForLight(int cx, int cz) {
-        return unlitLoadedColumns.contains(PackedNodeKey.packLod0(cx, 0, cz));
+        return !unlitLoadedColumns.isEmpty()
+                && unlitLoadedColumns.contains(PackedNodeKey.packLod0(cx, 0, cz));
     }
 
     public static boolean isColumnSkyAboveZero(ClientLevel level, int chunkX, int chunkZ) {
@@ -1509,7 +1511,7 @@ public final class CowSectionStreamDriver {
         int drained = 0;
         boolean hitCapWithMore = false;
         boolean anyFreshInRangeUnlit = false;
-        var it = unlitLoadedColumns.iterator();
+        LongIterator it = unlitLoadedColumns.iterator();
         while (it.hasNext()) {
             if (drained >= maxColumns
                     || (drained >= 1
@@ -1518,7 +1520,7 @@ public final class CowSectionStreamDriver {
                 hitCapWithMore = true;
                 break;
             }
-            long packed = it.next();
+            long packed = it.nextLong();
             int cx = PackedNodeKey.originSectionX(packed);
             int cz = PackedNodeKey.originSectionZ(packed);
             if (!lightReadyPredicate.isReady(cx, cz)) {

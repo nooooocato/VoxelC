@@ -6,6 +6,7 @@ import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.automation.AutomationHostBridge;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.vulkan.VkDevice;
 
@@ -57,6 +58,11 @@ public final class VoxelCDebugFabricExtension implements VoxelCDebugExtension {
 
     @Override
     public void onClientTick(Minecraft client, boolean shiftHeld) {
+        onClientTick(client, () -> shiftHeld);
+    }
+
+    @Override
+    public void onClientTick(Minecraft client, BooleanSupplier shiftHeldSupplier) {
         ClientAutomationController ctrl = automationController;
         if (ctrl == null) {
             return;
@@ -67,7 +73,7 @@ public final class VoxelCDebugFabricExtension implements VoxelCDebugExtension {
                     () -> ctrl.freeCamController().toggleFreezeAndFreeCam(client),
                     reverse -> ctrl.freeCamController().cycleLodMaskPreset(client, reverse),
                     () -> ctrl.triggerCrosshairLodXRay(client),
-                    shiftHeld);
+                    shiftHeldSupplier);
         }
         ctrl.onClientTick(client);
     }

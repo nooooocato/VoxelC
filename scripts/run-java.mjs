@@ -15,9 +15,11 @@ if (javaArgs.length === 0) {
 const { env, javaHome } = buildJavaEnv(REPO_ROOT);
 const javaBinName = process.platform === 'win32' ? 'java.exe' : 'java';
 const javaBin = javaHome ? path.join(javaHome, 'bin', javaBinName) : javaBinName;
+const hasHeapFlag = javaArgs.some((arg) => arg.startsWith('-Xmx') || arg.startsWith('-Xms'));
+const effectiveArgs = hasHeapFlag ? javaArgs : ['-Xms32m', '-Xmx768m', ...javaArgs];
 
 const exitCode = await new Promise((resolve, reject) => {
-  const child = spawn(javaBin, javaArgs, {
+  const child = spawn(javaBin, effectiveArgs, {
     cwd: REPO_ROOT,
     env,
     stdio: 'inherit',

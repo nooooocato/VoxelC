@@ -951,6 +951,30 @@ final class CutSetTreeQueries {
             long solveDeadlineNanos,
             PrimitiveLongHashSet retireSet,
             PrimitiveLongHashSet hideSet) {
+        return collectRefineCandidates(
+                cache,
+                camera,
+                radii,
+                dataSource,
+                dataRev,
+                pacing,
+                solveDeadlineNanos,
+                Integer.MAX_VALUE,
+                retireSet,
+                hideSet);
+    }
+
+    static List<CutSetMaskSolver.RefineCandidate> collectRefineCandidates(
+            PyramidResidencyCache cache,
+            LodDesiredField.CameraFieldInput camera,
+            LodDesiredField.BaselineRingRadii radii,
+            PyramidDataSource dataSource,
+            long dataRev,
+            CutSetSolverPacingState pacing,
+            long solveDeadlineNanos,
+            int maxFine1mUploads,
+            PrimitiveLongHashSet retireSet,
+            PrimitiveLongHashSet hideSet) {
         List<PyramidResidencyCache.NodeEntry> activeSupers = cache.activeSuperEntries();
         List<PyramidResidencyCache.NodeEntry> entries = cache.allEntries();
         int superCount = activeSupers.size();
@@ -1112,6 +1136,7 @@ final class CutSetTreeQueries {
         // Phase B: Rolling scan over allEntries() strictly for optional L1_2M -> L1_1M fine1m
         // polish.
         if (!camera.allowFine1m()
+                || maxFine1mUploads <= 0
                 || skipOptionalFine1m
                 || (solveDeadlineNanos > 0L
                         && (!candidates.isEmpty() || System.nanoTime() >= solveDeadlineNanos))
@@ -1121,6 +1146,10 @@ final class CutSetTreeQueries {
             }
             return candidates;
         }
+        int maxFine1mCandidates =
+                (maxFine1mUploads < Integer.MAX_VALUE && !zoomActive)
+                        ? Math.max(4, maxFine1mUploads * 2)
+                        : Integer.MAX_VALUE;
         collectFine1mRefineCandidates(
                 entries,
                 n,
@@ -1132,8 +1161,9 @@ final class CutSetTreeQueries {
                 zoomActive,
                 scanStartNs,
                 scanBudgetNs,
-                checkFloor,
-                checkMask,
+                solveDeadlineNanos > 0L ? 16 : checkFloor,
+                solveDeadlineNanos > 0L ? 15 : checkMask,
+                maxFine1mCandidates,
                 retireSet,
                 hideSet,
                 retireEmpty,
@@ -1156,6 +1186,7 @@ final class CutSetTreeQueries {
             long scanBudgetNs,
             int checkFloor,
             int checkMask,
+            int maxFine1mCandidates,
             PrimitiveLongHashSet retireSet,
             PrimitiveLongHashSet hideSet,
             boolean retireEmpty,
@@ -1170,7 +1201,8 @@ final class CutSetTreeQueries {
         long fine1mWriteRev = dataSource.dataRevision();
 
         int scanned = 0;
-        for (; scanned < scanCap; scanned++) {
+        int fine1mCollected = 0;
+        for (; scanned < scanCap && fine1mCollected < maxFine1mCandidates; scanned++) {
             if (scanBudgetNs > 0L
                     && scanned >= checkFloor
                     && (scanned & checkMask) == 0
@@ -1214,6 +1246,7 @@ final class CutSetTreeQueries {
                         candidates.add(
                                 new CutSetMaskSolver.RefineCandidate(
                                         e, desiredScratch.toImmutable(), true));
+                        fine1mCollected++;
                     }
                 } else if (fine1mWriteRev > 0L
                         && !dataSource.isDataLoadPending(e.canonicalKey, ResidencyTier.L1_1M)) {
@@ -1232,6 +1265,7 @@ final class CutSetTreeQueries {
                     candidates.add(
                             new CutSetMaskSolver.RefineCandidate(
                                     e, desiredScratch.toImmutable(), true));
+                    fine1mCollected++;
                 } else if (fine1mWriteRev > 0L
                         && !dataSource.isDataLoadPending(e.canonicalKey, ResidencyTier.L1_1M)) {
                     e.missingFine1mRev = fine1mWriteRev;
@@ -1543,7 +1577,7 @@ final class CutSetTreeQueries {
             boolean[] pendingWork) {
         PrimitiveLongHashSet dirtyCols = pacing.dirtyColsScratch;
         PrimitiveLongList dirtyNodes = pacing.dirtyNodesScratch;
-        dirtyCols.clearAndTrim(256);
+        dirtyCols.clearAndTrim(1024);
         dirtyNodes.clear();
         if (!maskTable.copyDirtyColumnsSince(pacing.lastL0MaskDirtySeq(), dirtyCols)
                 || !cache.copyDirtyNodesSince(pacing.lastL0CacheDirtySeq(), dirtyNodes)) {
@@ -1551,8 +1585,8 @@ final class CutSetTreeQueries {
         }
         PrimitiveLongHashSet visitedHoriz = pacing.visitedHorizScratch;
         PrimitiveLongHashSet visitedNodes = pacing.visitedNodesScratch;
-        visitedHoriz.clearAndTrim(256);
-        visitedNodes.clearAndTrim(256);
+        visitedHoriz.clearAndTrim(1024);
+        visitedNodes.clearAndTrim(4096);
         boolean checkVacatedOnDirtyCols =
                 dataRevisionChanged
                         || !retireSet.isEmpty()

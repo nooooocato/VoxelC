@@ -724,4 +724,58 @@ final class Stage1CruiseInterleavePolicyTest {
         assertEquals(640, Stage1CruiseInterleavePolicy.resolveColdSurfaceBurstThreshold(16));
         assertEquals(960, Stage1CruiseInterleavePolicy.resolveColdSurfaceBurstThreshold(24));
     }
+
+    @Test
+    void thirtyMpsCruiseRampUpAndCoalescedJitterNeverArmsTwelveSecondFastFlightHold() {
+        // Case A: Early ramp-up at 30 m/s (10 Hz 3.0 m discrete steps starting right after seed)
+        // must NEVER false-arm the 12s fast-flight hold before the 500 ms window settles.
+        Stage1CruiseInterleavePolicy ramp = new Stage1CruiseInterleavePolicy();
+        long t = 1_000_000_000L;
+        ramp.updateHorizontalSpeed(0.0, 0.0, t);
+        // Pose 1 arrives 5 ms after seed; Pose 2 arrives 105 ms after seed -> 6.0 m / 0.105 s
+        ramp.updateHorizontalSpeed(0.0, 3.0, t + 5_000_000L);
+        ramp.updateHorizontalSpeed(0.0, 6.0, t + 105_000_000L);
+        assertFalse(
+                ramp.isFastFlightHoldActive(),
+                "30 m/s early ramp-up before 500 ms window settles must NOT arm 12s fast-flight hold");
+
+        // Case B: Mid-cruise HTTP/frame hiccup coalescing two 3.0 m steps (6.0 m in one frame)
+        // or a single 100 ms fencepost tick at 38.3 m/s must NOT lock 12s CATCHUP_BURST.
+        Stage1CruiseInterleavePolicy jitter = new Stage1CruiseInterleavePolicy();
+        long nowNs = 2_000_000_000L;
+        double z = 0.0;
+        long nextStepNs = nowNs + 100_000_000L;
+        for (int f = 0; f < 120; f++) {
+            if (nowNs >= nextStepNs) {
+                z += 3.0;
+                nextStepNs += 100_000_000L;
+            }
+            jitter.updateHorizontalSpeed(0.0, z, nowNs);
+            nowNs += 8_700_000L;
+        }
+        // Coalesced double step (6.0 m) after a 150 ms frame stall:
+        nowNs += 150_000_000L;
+        z += 6.0;
+        jitter.updateHorizontalSpeed(0.0, z, nowNs);
+        assertFalse(
+                jitter.isFastFlightHoldActive(),
+                "Coalesced 6.0 m (2x3.0 m) cruise jitter step must NOT arm 12s fast-flight hold");
+
+        // Case C: Real 45 m/s sustained cold flight still arms fast-flight hold cleanly.
+        Stage1CruiseInterleavePolicy cold45 = new Stage1CruiseInterleavePolicy();
+        nowNs = 5_000_000_000L;
+        z = 0.0;
+        nextStepNs = nowNs + 50_000_000L;
+        for (int f = 0; f < 220; f++) {
+            if (nowNs >= nextStepNs) {
+                z -= 2.25;
+                nextStepNs += 50_000_000L;
+            }
+            cold45.updateHorizontalSpeed(0.0, z, nowNs);
+            nowNs += 3_333_333L;
+        }
+        assertTrue(
+                cold45.isFastFlightHoldActive(),
+                "Sustained 45 m/s cold flight must arm fast-flight hold within ~730 ms");
+    }
 }

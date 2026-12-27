@@ -84,6 +84,7 @@ final class Stage1CruiseInterleavePolicy {
     private static final long MIN_WINDOW_NANOS = 80_000_000L;
     private static final double TELEPORT_RESET_DIST_SQ = 64.0 * 64.0;
     private static final double INSTANT_SPRINT_STEP_SQ = 4.0 * 4.0;
+    private static final double SETTLED_CRUISE_SPRINT_STEP_SQ = 6.5 * 6.5;
     private static final long INSTANT_SPRINT_HOLD_NANOS = 500_000_000L;
     private static final double INSTANT_SPRINT_FLOOR_MPS = 50.0;
 
@@ -154,6 +155,7 @@ final class Stage1CruiseInterleavePolicy {
     private long verticalMoveUntilNanos = Long.MIN_VALUE;
     private long lastSpeedSampleNanos = Long.MIN_VALUE;
     private double cachedHorizSpeedMps;
+    private int consecutiveFastSpeedBuckets;
     private int consecutiveSnapshotSkips;
     private boolean nextSolverPhaseRefine;
     private int consecutiveCoarsenOnlyTicks;
@@ -177,6 +179,7 @@ final class Stage1CruiseInterleavePolicy {
         verticalMoveUntilNanos = Long.MIN_VALUE;
         lastSpeedSampleNanos = Long.MIN_VALUE;
         cachedHorizSpeedMps = 0.0;
+        consecutiveFastSpeedBuckets = 0;
         consecutiveSnapshotSkips = 0;
         nextSolverPhaseRefine = false;
         consecutiveCoarsenOnlyTicks = 0;
@@ -393,10 +396,15 @@ final class Stage1CruiseInterleavePolicy {
         lastZ = camZ;
 
         if (stepDistSq >= TELEPORT_RESET_DIST_SQ) {
+            consecutiveFastSpeedBuckets = 0;
             seedRing(camX, camZ, nowNanos);
             return 0.0;
         }
-        if (stepDistSq >= INSTANT_SPRINT_STEP_SQ) {
+        double instantStepThresholdSq =
+                (sampleCount >= SPEED_RING_SLOTS && cachedHorizSpeedMps < FAST_BYPASS_SPEED_MPS)
+                        ? SETTLED_CRUISE_SPRINT_STEP_SQ
+                        : INSTANT_SPRINT_STEP_SQ;
+        if (stepDistSq >= instantStepThresholdSq) {
             instantSprintUntilNanos = nowNanos + INSTANT_SPRINT_HOLD_NANOS;
         } else if (instantSprintUntilNanos != Long.MIN_VALUE
                 && nowNanos >= instantSprintUntilNanos) {
@@ -405,9 +413,11 @@ final class Stage1CruiseInterleavePolicy {
 
         long headDelta = nowNanos - ringNanos[ringHead];
         if (headDelta < 0L) {
+            consecutiveFastSpeedBuckets = 0;
             seedRing(camX, camZ, nowNanos);
             return 0.0;
         }
+        boolean pushedBucket = false;
         if (headDelta >= SPEED_BUCKET_NANOS) {
             ringHead = (ringHead + 1) % SPEED_RING_SLOTS;
             ringX[ringHead] = camX;
@@ -416,6 +426,7 @@ final class Stage1CruiseInterleavePolicy {
             if (sampleCount < SPEED_RING_SLOTS) {
                 sampleCount++;
             }
+            pushedBucket = true;
         }
 
         int oldestIdx = sampleCount < SPEED_RING_SLOTS ? 0 : ((ringHead + 1) % SPEED_RING_SLOTS);
@@ -426,14 +437,28 @@ final class Stage1CruiseInterleavePolicy {
                                 / (spanNanos * 1e-9)
                         : 0.0;
         lastSpeedSampleNanos = nowNanos;
-        if (instantSprintUntilNanos != Long.MIN_VALUE && nowNanos < instantSprintUntilNanos) {
+        boolean instantSprintActive =
+                instantSprintUntilNanos != Long.MIN_VALUE && nowNanos < instantSprintUntilNanos;
+        if (instantSprintActive) {
             speed = Math.max(speed, INSTANT_SPRINT_FLOOR_MPS);
         }
-        if (speed >= FAST_BYPASS_SPEED_MPS) {
+        if (instantSprintActive) {
             fastFlightBypassUntilNanos = nowNanos + FAST_FLIGHT_HOLD_NANOS;
-        } else if (fastFlightBypassUntilNanos != Long.MIN_VALUE
-                && nowNanos >= fastFlightBypassUntilNanos) {
-            fastFlightBypassUntilNanos = Long.MIN_VALUE;
+        } else if (sampleCount >= SPEED_RING_SLOTS && speed >= FAST_BYPASS_SPEED_MPS) {
+            if (pushedBucket) {
+                consecutiveFastSpeedBuckets++;
+            }
+            if (consecutiveFastSpeedBuckets >= 2) {
+                fastFlightBypassUntilNanos = nowNanos + FAST_FLIGHT_HOLD_NANOS;
+            }
+        } else {
+            if (pushedBucket) {
+                consecutiveFastSpeedBuckets = 0;
+            }
+            if (fastFlightBypassUntilNanos != Long.MIN_VALUE
+                    && nowNanos >= fastFlightBypassUntilNanos) {
+                fastFlightBypassUntilNanos = Long.MIN_VALUE;
+            }
         }
         cachedHorizSpeedMps = speed;
         return speed;

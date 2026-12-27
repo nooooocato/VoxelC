@@ -359,10 +359,16 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return sep >= 0 ? sanitizedScopeId.substring(0, sep) : sanitizedScopeId;
     }
 
-    /**
-     * Installs the active resource-pack hash and stable {@code (spriteKey, faceRole)} palette
-     * adapter.
-     */
+    /** Flushes dirty pages synchronously before an in-place material-palette reset. */
+    public void flushDirtyPagesSync() {
+        if (closing.get()) return;
+        ioWorker.drainPendingSync();
+        for (VclodRegionScopeState s : scopesById.values())
+            for (PyramidPageRecord page : s.dirtyPages.values())
+                pageFlusher.flushPageSync(s, page, true, true);
+    }
+
+    /** Installs active resource-pack hash and stable palette adapter. */
     public void setMaterialPaletteAdapter(
             long resourcePackHash,
             VclodCodec.MaterialKeyLookup keyLookup,
@@ -375,14 +381,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         synchronized (scopeAdminLock) {
             needsPreReloadFlush = this.resourcePackHash != resourcePackHash && !closing.get();
         }
-        if (needsPreReloadFlush) {
-            ioWorker.drainPendingSync();
-            for (VclodRegionScopeState s : scopesById.values()) {
-                for (PyramidPageRecord page : s.dirtyPages.values()) {
-                    pageFlusher.flushPageSync(s, page, true, true);
-                }
-            }
-        }
+        if (needsPreReloadFlush) flushDirtyPagesSync();
         synchronized (scopeAdminLock) {
             boolean hashChanged = this.resourcePackHash != resourcePackHash;
             this.resourcePackHash = resourcePackHash;

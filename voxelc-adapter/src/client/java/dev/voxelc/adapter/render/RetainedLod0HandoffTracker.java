@@ -80,10 +80,11 @@ public final class RetainedLod0HandoffTracker {
     static final int MAX_SWAP_CANDIDATES_PER_FRAME = 128;
 
     /**
-     * Paced calm-cruise swap cap (~12 cols/solver-tick, draining a 25-col chunk edge in 2 ticks
-     * with zero seam moat).
+     * Paced calm-cruise swap cap (4 cols/solver-tick, draining a 25-col chunk edge across ~6 ticks
+     * well inside {@link #MOVING_WARM_RETAIN_MARGIN_CHUNKS} while bounding {@code applyDelta} RT
+     * bursts).
      */
-    static final int CALM_CRUISE_SWAP_CANDIDATES_PER_FRAME = 12;
+    static final int CALM_CRUISE_SWAP_CANDIDATES_PER_FRAME = 4;
 
     private static final int MAX_PRESSURE_COLUMN_EVICTS_PER_FRAME = 16;
     private static final double TELEPORT_THRESHOLD_SQ = 64.0 * 64.0;

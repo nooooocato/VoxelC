@@ -1,6 +1,7 @@
 package dev.voxelc.debug.fabric;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.KeyMapping;
@@ -79,6 +80,21 @@ public final class VoxelCDebugKeybinds {
             Consumer<Boolean> onCycleLodMask,
             Runnable onCrosshairLodXRay,
             boolean shiftHeld) {
+        poll(
+                onQuickBookmark,
+                onToggleFreezeFreeCam,
+                onCycleLodMask,
+                onCrosshairLodXRay,
+                () -> shiftHeld);
+    }
+
+    /** Polls all dev-only debug hotkeys on the client tick with lazy Shift evaluation. */
+    public void poll(
+            Runnable onQuickBookmark,
+            Runnable onToggleFreezeFreeCam,
+            Consumer<Boolean> onCycleLodMask,
+            Runnable onCrosshairLodXRay,
+            BooleanSupplier shiftHeldSupplier) {
         while (bookmarkKey.consumeClick()) {
             if (onQuickBookmark != null) {
                 onQuickBookmark.run();
@@ -91,7 +107,8 @@ public final class VoxelCDebugKeybinds {
         }
         while (cycleLodMaskKey.consumeClick()) {
             if (onCycleLodMask != null) {
-                onCycleLodMask.accept(shiftHeld);
+                onCycleLodMask.accept(
+                        shiftHeldSupplier != null && shiftHeldSupplier.getAsBoolean());
             }
         }
         while (crosshairLodXRayKey.consumeClick()) {

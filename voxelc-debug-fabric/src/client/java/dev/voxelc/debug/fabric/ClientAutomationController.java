@@ -110,6 +110,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private volatile boolean cachedCameraUnderSolidRoof;
     private long lastHorizonHoleScanFrame = -1L;
     private int trailSampleTick;
+    private boolean testbenchDiskArchiveSuspended;
 
     /**
      * Creates an instance-scoped automation controller owned by {@code VoxelCClientRuntime}.
@@ -716,12 +717,13 @@ public final class ClientAutomationController implements AutomationHostBridge, A
 
     /** Builds the 5-station testbench at default origin and registers preset bookmarks. */
     public String buildDefaultTestbenchSummary() {
+        isolateTestbenchHorizon();
         RenderTestbenchBuilder.BuildResult res =
                 testbenchBuilder.buildAt(0, defaultTestbenchOriginY(), 0);
         if (!res.ok()) {
+            restoreTestbenchDiskArchive();
             return "Testbench build failed: " + res.error();
         }
-        isolateTestbenchHorizon();
         bookmarkStore.registerPresets(res.bookmarks());
         steadyCoordinator.markWorldMutated();
         return "Built 5-station testbench ("
@@ -733,11 +735,14 @@ public final class ClientAutomationController implements AutomationHostBridge, A
 
     /**
      * Isolates the Sky-Deck 5-station testbench from distant persisted {@code .vclod5} horizon
-     * islands (such as {@code z=2512}) by recording original {@code clipmapMaxLod} and {@code
-     * maxFrustumDistance} into {@link UndoSnapshotJournal} and clamping to Vanilla live render
-     * distance until {@code rollback} / {@code testbench teardown}.
+     * islands (such as {@code z=2512}) and suspends {@code .vclod5} archiving of temporary sky-deck
+     * blocks (preventing {@code VERTICAL_STRATA_BREAK@0,16,0}) until {@code rollback} / teardown.
      */
     void isolateTestbenchHorizon() {
+        if (!testbenchDiskArchiveSuspended && framePipeline != null) {
+            framePipeline.streamDriver().setVclodDiskCache(null);
+            testbenchDiskArchiveSuspended = true;
+        }
         int origClipmapMaxLod = controlController.config().getInt(ConfigKey.CLIPMAP_MAX_LOD);
         int origMaxFrustum = controlController.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE);
         Minecraft mc = safeMinecraft();
@@ -762,10 +767,19 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         }
     }
 
+    /** Restores live {@code .vclod5} disk archiving after testbench rollback or shutdown. */
+    void restoreTestbenchDiskArchive() {
+        if (testbenchDiskArchiveSuspended && framePipeline != null) {
+            framePipeline.streamDriver().setVclodDiskCache(framePipeline.vclodDiskCache());
+            testbenchDiskArchiveSuspended = false;
+        }
+    }
+
     /** Rolls back all active automation mutations and returns a summary line. */
     public String rollbackSummaryText() {
         steadyCoordinator.markWorldMutated();
         WorldPuppetController.RollbackOutcome res = puppetController.rollbackAll();
+        restoreTestbenchDiskArchive();
         return res.ok()
                 ? "Rolled back "
                         + res.summary().restoredBlocks()
@@ -811,7 +825,9 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         if (closed) {
             return;
         }
-        vvlTracker.pollLogFile();
+        if (isVvlLayerEnabled()) {
+            vvlTracker.pollLogFile();
+        }
         if (mc == null) {
             return;
         }
@@ -1494,6 +1510,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     public void close() {
         if (!closed) {
             closed = true;
+            restoreTestbenchDiskArchive();
             freeCamController.disable();
             idleThrottle.reset();
             pendingFramerateLimit.set(-1);

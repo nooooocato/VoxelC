@@ -2,6 +2,7 @@ package dev.voxelc.adapter.control;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.KeyMapping;
 
@@ -72,18 +73,27 @@ public final class VoxelCKeybinds {
      * @param shiftHeld whether Left or Right Shift is currently held (for Shift+F8 backward cycle)
      */
     public void poll(VoxelCControlController controller, boolean shiftHeld) {
+        poll(controller, () -> shiftHeld);
+    }
+
+    /**
+     * Consumes pending keybind clicks on the client tick, querying {@code shiftHeldSupplier} lazily
+     * only when a Shift-modified keybind actually fires (zero per-tick SDL keyboard-state allocs).
+     */
+    public void poll(VoxelCControlController controller, BooleanSupplier shiftHeldSupplier) {
         Objects.requireNonNull(controller, "controller");
+        Objects.requireNonNull(shiftHeldSupplier, "shiftHeldSupplier");
         while (toggleDetailedF3Key.consumeClick()) {
             controller.toggleDetailedF3();
         }
         while (cycleViewModeKey.consumeClick()) {
-            controller.cycleViewMode(shiftHeld);
+            controller.cycleViewMode(shiftHeldSupplier.getAsBoolean());
         }
         while (reloadShadersKey.consumeClick()) {
             controller.reloadShaders();
         }
         while (toggleVanillaSuppressionKey.consumeClick()) {
-            if (shiftHeld) {
+            if (shiftHeldSupplier.getAsBoolean()) {
                 controller.inspectCrosshair();
             } else {
                 controller.toggleManualVanillaSuppression();

@@ -677,11 +677,10 @@ public final class SectionPayloadPacker {
         int prevDir = 0;
         boolean sortedByDir = true;
         boolean anyVoxelBiomeTint = false;
+        view.duplicate().order(view.order()).asIntBuffer().put(packedVoxelQuads, 0, quadCount * 2);
         for (int i = 0; i < quadCount; i++) {
             int w0 = packedVoxelQuads[i * 2];
             int w1 = packedVoxelQuads[i * 2 + 1];
-            view.putInt(i * QuadData.BYTE_SIZE, w0);
-            view.putInt(i * QuadData.BYTE_SIZE + Integer.BYTES, w1);
             if (!anyVoxelBiomeTint
                     && ((w0 & QuadData.FLAG_BIOME_TINT) != 0 || ((w1 >>> 24) & 0xFF) != 0)) {
                 anyVoxelBiomeTint = true;

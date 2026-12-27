@@ -24,13 +24,12 @@ import dev.voxelc.lod.VclodCodec;
 import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.SectionMetaLayout;
-import java.util.ArrayDeque;
+import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -54,9 +53,13 @@ public final class ClientFrameVramAuditService {
 
     private final ClientFramePipeline framePipeline;
     private final Supplier<FrameCaptureCoordinator> coordinatorSupplier;
-    private final Set<Long> recentLiveColumnTrail = new HashSet<>(1024);
-    private final ArrayDeque<Long> recentLiveColumnOrder = new ArrayDeque<>(1024);
+    private final LongOpenHashSet recentLiveColumnTrail = new LongOpenHashSet(1024);
+    private final LongArrayFIFOQueue recentLiveColumnOrder = new LongArrayFIFOQueue(1024);
     private String lastTrailWorldName = "";
+    private int lastTrailCamCx = Integer.MIN_VALUE;
+    private int lastTrailCamCz = Integer.MIN_VALUE;
+    private int lastTrailRd = -1;
+    private int staticTrailTickSkip;
 
     public ClientFrameVramAuditService(
             ClientFramePipeline framePipeline,
@@ -184,6 +187,10 @@ public final class ClientFrameVramAuditService {
             recentLiveColumnTrail.clear();
             recentLiveColumnOrder.clear();
             lastTrailWorldName = worldKey;
+            lastTrailCamCx = Integer.MIN_VALUE;
+            lastTrailCamCz = Integer.MIN_VALUE;
+            lastTrailRd = -1;
+            staticTrailTickSkip = 0;
         }
         int rd =
                 mc.options != null
@@ -191,6 +198,17 @@ public final class ClientFrameVramAuditService {
                         : 12;
         int camCx = Math.floorDiv((int) Math.floor(mc.player.getX()), 16);
         int camCz = Math.floorDiv((int) Math.floor(mc.player.getZ()), 16);
+        if (camCx == lastTrailCamCx && camCz == lastTrailCamCz && rd == lastTrailRd) {
+            if (++staticTrailTickSkip < 10) {
+                return;
+            }
+            staticTrailTickSkip = 0;
+        } else {
+            lastTrailCamCx = camCx;
+            lastTrailCamCz = camCz;
+            lastTrailRd = rd;
+            staticTrailTickSkip = 0;
+        }
         ClientLevel level = mc.level;
         for (int dz = -rd; dz <= rd; dz++) {
             for (int dx = -rd; dx <= rd; dx++) {
@@ -206,12 +224,9 @@ public final class ClientFrameVramAuditService {
     private void rememberLiveColumn(int cx, int cz) {
         long colKey = PackedNodeKey.columnKey(0, cx, cz);
         if (recentLiveColumnTrail.add(colKey)) {
-            recentLiveColumnOrder.addLast(colKey);
+            recentLiveColumnOrder.enqueue(colKey);
             while (recentLiveColumnOrder.size() > MAX_ACTIVE_TRAIL_COLUMNS) {
-                Long oldest = recentLiveColumnOrder.pollFirst();
-                if (oldest != null) {
-                    recentLiveColumnTrail.remove(oldest);
-                }
+                recentLiveColumnTrail.remove(recentLiveColumnOrder.dequeueLong());
             }
         }
     }

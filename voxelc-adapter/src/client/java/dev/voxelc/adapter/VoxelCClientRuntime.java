@@ -45,6 +45,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
@@ -505,6 +506,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                                                     .table();
                                     resourcePackAssets.setActivePolicyTable(activePolicyTable);
                                 }
+                                framePipeline.vclodDiskCache().flushDirtyPagesSync();
                                 resourcePackAssets.reload(
                                         ctx.resourceManager(),
                                         gpuSession.registrySync().macroMaskRegistry());
@@ -780,11 +782,11 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                 controller.applyAutoRenderDistance(renderDist);
             }
         }
-        boolean shiftHeld = client != null && client.hasShiftDown();
+        BooleanSupplier shiftHeldSupplier = () -> client != null && client.hasShiftDown();
         if (keybinds != null && client != null) {
-            keybinds.poll(controller, shiftHeld);
+            keybinds.poll(controller, shiftHeldSupplier);
         }
-        debugExtension.onClientTick(client, shiftHeld);
+        debugExtension.onClientTick(client, shiftHeldSupplier);
     }
 
     /**

@@ -339,12 +339,15 @@ final class Band1OpticalConvergenceContractTest {
                         && rt.contains("uShading.fogDistances.y")
                         && rt.contains("blendSrcOver(accum, src)"),
                 "raster_translucent must bypass radiative transfer when camera is submerged and preserve fog energy in heavy fog");
+        assertTrue(
+                rt.contains("smoothstep(0.65 * rLive, 0.96 * rLive, waterHorizDist)")
+                        && rt.contains("lerp(1.0, exp(-0.16 * rayThickness), lodWaterBlend)"),
+                "raster_translucent must keep near/mid LOD 0 water Vanilla-transparent (<= 0.65 * R_live) and smoothly converge to 0.30 macro water across [0.65, 0.96] * R_live");
         assertFalse(
                 rt.contains("0.22 * rLive")
                         || rt.contains("0.52 * rLive")
-                        || rt.contains("0.65 * rLive")
                         || rt.contains("0.88 * rLive"),
-                "raster_translucent must not gate water turbidity behind artificial L0 distance rings");
+                "raster_translucent must not regress to legacy 0.22/0.52/0.88 * rLive turbidity rings");
         assertFalse(
                 rt.contains("0.74 * src.rgb") || rt.contains("lerp(src.rgb, convergedRgb, convT)"),
                 "raster_translucent must not apply quadratic pre-SrcOver or hardcoded 0.74 water convergence");

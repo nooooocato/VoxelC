@@ -289,9 +289,9 @@ public final class CutSetMaskSolver {
         int[] stats = new int[4]; // [coarsenCount, derivedCount, l0Suppressed, l0Unhidden]
         boolean[] pendingWork = {false};
 
-        // Phase 1: Out-of-horizon root eviction & expired/overlapped fallback L1 retirement (0 B
-        // allocation).
-        PrimitiveLongList primDescScratch = new PrimitiveLongList();
+        // Phase 1: Out-of-horizon root eviction & expired/overlapped fallback L1 retirement.
+        PrimitiveLongList primDescScratch =
+                pacing != null ? pacing.acquirePrimDescScratch() : new PrimitiveLongList();
         LodDesiredField.MutableDesiredNodeResult desiredScratch =
                 new LodDesiredField.MutableDesiredNodeResult();
         boolean hasFallbackL1Roots =
@@ -440,7 +440,7 @@ public final class CutSetMaskSolver {
         if (pacing != null) {
             pacedBudget =
                     pacing.capWarmPhase6Budget(
-                            pacedBudget, solveDeadlineNanos, camera.zoomActive());
+                            pacedBudget, solveDeadlineNanos, camera.zoomActive(), uploads.size());
         }
         int remainingPhysical = Math.max(0, physicalBudget - usedUrgent);
 
@@ -1159,6 +1159,10 @@ public final class CutSetMaskSolver {
                 return;
             }
         }
+        int remFine1m =
+                pacing != null
+                        ? pacing.warmFine1mUploadCap(solveDeadlineNanos, camera.zoomActive())
+                        : Integer.MAX_VALUE;
         List<RefineCandidate> candidates =
                 CutSetTreeQueries.collectRefineCandidates(
                         cache,
@@ -1168,14 +1172,12 @@ public final class CutSetMaskSolver {
                         readableVer,
                         pacing,
                         solveDeadlineNanos,
+                        remFine1m,
                         retireSet,
                         hideSet);
-
         List<RefineColumnGroup> groups =
                 CutSetTreeQueries.groupRefineCandidatesByColumn(candidates);
-        int[] counters = {
-            budget, physicalBudget, currentZoomExtra, 0
-        }; // [remaining, remPhysical, zoomExtra, structuralCommitted]
+        int[] counters = {budget, physicalBudget, currentZoomExtra, 0};
         boolean[] refinePending = {false};
         boolean[] refineAsyncLoadPending = {false};
         boolean immediateBacklog = false;
@@ -1185,10 +1187,6 @@ public final class CutSetMaskSolver {
                         ? pacing.effectiveRefineCommitBudgetNanos(solveDeadlineNanos, fastFlight)
                         : 0L;
         long commitStartNs = commitBudgetNs != 0L ? System.nanoTime() : 0L;
-        int remFine1m =
-                pacing != null
-                        ? pacing.warmFine1mUploadCap(solveDeadlineNanos, camera.zoomActive())
-                        : Integer.MAX_VALUE;
         for (RefineColumnGroup group : groups) {
             if (counters[0] <= 0) {
                 refinePending[0] = true;

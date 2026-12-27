@@ -13,11 +13,11 @@
   - *验证*：`ShaderStaticMetricsReportTest` + `gpuSmoke` + 新分域 `e2a-run --profile shader_optics --auto-escalate`（`B1 maxDeltaE = 2.38 <= 12.0`、`P33 biome deltaE = 0.00`、`verify-verdict --base` 绿）+ 实机 `terrain_canopy` 昼/夜与 `bench_translucent_layers`（`34.86 dB`）原版对账。
 
 ## Phase 3 — Lane-2 `submergedSeafloor` `ringMis=1 / mixed=1` Root-Cause Fix
-- [ ] **M3.1 [红绿 TDD]** 定位 `slot=7601 (sx=0, sy=4, sz=25, lod=1, cheb=34)` 瞬移后单槽 `mixedLodColumnCount=1, lodRingMismatchSlotCount=1` 根因，先落盘复现单测见红，再串行单写者根治（若触及 `>= 1,500L` 控制器守净 `<= 0` LOC），并跑通 `ResidencyFuzzOracle`、`Full512cSkySliceQuiescenceTest`、`Fine1mLruDowngradePreserves2mTerrainTest` 与 `L1.5 replayTrace`。
-  - *验证*：全量冷启动 Lane-2 `e2a-run --profile full --nonce <uuid>` + `verify-verdict` 100% PASS（5 场景全绿、`0` VVL、`teardownVerified=true`）。
+- [x] **M3.1 [红绿 TDD]** 定位 `slot=7601 (sx=0, sy=4, sz=25, lod=1, cheb=34)` 瞬移后单槽 `mixedLodColumnCount=1, lodRingMismatchSlotCount=1` 根因，先落盘复现单测见红，再串行单写者根治（`CutSetMaskSolver.java` 净 `-2` LOC），并跑通 `ResidencyFuzzOracle`、`Full512cSkySliceQuiescenceTest`、`Fine1mLruDowngradePreserves2mTerrainTest` 与 `L1.5 replayTrace`（5/5 PASS，`pageEncodeMs=2.127 ms`）。
+  - *验证*：全量冷启动 Lane-2 `e2a-run --profile full --nonce <uuid>` + `verify-verdict` 100% PASS（5 场景全绿、`0` VVL、`B1 maxDeltaE=2.34`、`P33 deltaE=0.00`、`maxHotVgpr=64`、`localMemBytes=0`、`teardownVerified=true`）；`:voxelc-lod:test` 342/342 + `pmdBlockingMain` + `jscpd 1.48%` 全绿。
 
 ## Phase 4 — Lane-4 `90 m/s` `seamMoat` & `rtVoxelCP99Ms <= 1.5 ms` Fix
-- [ ] **M4.1 [Spike 采样 + 红绿 TDD]** 先用 `e2a-live --jfr-out` 采集真机 JFR 锁定 `rtVoxelCP99Ms`（`2.240 ms -> <= 1.5 ms`）前 5% 慢帧根因，同时定位 `90 m/s` 前飞 `e2a_live_fast_fwd` `240 px` `seamMoat`（`unlitLiveColumns=3`）接缝根因；写复现单测/契约测试见红后逐项根治并验证零回归。
+- [~] **M4.1 [Spike 采样 + 红绿 TDD]** 先用 `e2a-live` JFR 采集锁定 `rtVoxelCP99Ms`（`2.240 ms -> <= 1.5 ms`）前 5% 慢帧根因，同时定位 `90 m/s` 前飞 `e2a_live_fast_fwd` `240 px` `seamMoat`（`unlitLiveColumns=3`）接缝根因；写复现单测/契约测试见红后逐项根治并验证零回归。
   - *不变量*：严禁触碰 `tools/E2aGateThresholds.java`；`1% Low >= 60`、`rtVoxelCP99Ms <= 1.5 ms`、`fastFlightFwdHoles == 0`、`spikes > 50 ms == 0`、`0` Spill / `<= 64 VGPR`。
   - *验证*：全量 `L1.5 replayTrace` + `gpuSmoke` + 完整签收级 Lane-4 `e2a-live --mode warm --nonce <uuid>` + `verify-verdict` 100% PASS。
 
@@ -26,4 +26,6 @@
 
 ---
 ### Phase Checkpoints & Handoff Log
-*(每 Phase 冷验后追加交接快照与 `[checkpoint: <7-char-sha>]`)*
+- **Phase 1 `[checkpoint: e9b3fa85]`**：分域 E2A + 防作弊验签 + CLI/SOP 磨砂清理 + 测试台 `z=2512` 隔离，171/171 单测 + 独立冷红队 7 项绕过加固全绿，`bench_translucent_layers` `34.86 dB`。
+- **Phase 2 `[checkpoint: c2023992]`**：`raster_translucent.slang` 海洋近中距通透度贴近原版（`[0.65, 0.96] * R_live` 平滑过渡 `L0↔L1`），`gpuSmoke` + `e2a-run --profile shader_optics --auto-escalate`（`B1 maxDeltaE=2.38`, `P33 deltaE=0.00`）+ `terrain_canopy` 实测近水亮度差 `+0.41` 全绿。
+- **Phase 3 `[checkpoint: 48348810]`**：修复 `CutSetTreeQueries`/`CutSetSolverPacingState`/`CutSetCowReplacementPlanner` 脏超节点单层降级裂柱与静置态 COW 刷新后不唤醒 coarsen 漏洞（`CutSetMaskSolver.java` 净 `-2` LOC），342/342 LOD 测试 + `replayTrace` 5/5 + 全量冷启动 Lane-2 `e2a-run --profile full` 5 场景全绿。

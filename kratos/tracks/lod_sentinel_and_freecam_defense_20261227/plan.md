@@ -3,9 +3,9 @@
 > 执行编排：耦合状态机严格**单写者串行**（不开并行写手 `/swarm`），走 3 席精简流水线：`red-tester`（`Gemini Neon (High)`）→ 主线单写者实装 → 独立冷验 `e2a-verifier`（`Gemini Neon (XHigh)`）+ 终局 6 轴冷审（`Gemini Neon (XHigh)`）与零源码冷 `visual-playtest`（`Gemini Neon (High)`）。
 
 ## Phase 1 — `.vclod5` `[SENTINEL]` Palette RMW Write, Decode & Rollup Defense
-- [ ] **M1.1 [高危独立红锁 / TDD]** `[red_lock: <pending>]` 由独立冷 `red-tester` 针对 `VclodV5Codec`、`VclodPyramidPageFlusher`、`VclodPyramidPageDecoder`、`VclodRegionDiskCache` 写全链路红灯契约测试：覆盖 (a) `palCount == 1 && vqCount > 0` 编解码/RMW/父级 rollup 拒绝与隔离；(b) 生产强门禁模式（`requireMaterialPaletteAdapter=true`）拦截 `optHash == 0L` 与 `IDENTITY_*` 写盘/读合并；(c) 空页（`vqCount == 0`）、既有 14 个独立默认构造单测及多色板页内单条未知方块读降级（`VclodV5CodecTest:883-884`）保持兼容。
-  - *不变量*：红灯测试单提纯测试 commit 锁 `[red_lock]`，实跑确证见红后转实装。
-- [ ] **M1.2 [单写者实装 + 阶段冷验]** 提取纯无状态 `VclodPaletteIntegrityGuard` 并接入 `VclodV5Codec` / `VclodPyramidPageFlusher` / `VclodPyramidPageDecoder` / `VclodRegionDiskCache`、`ClientFramePipeline` 与 `HeadlessMcaBakerMain`，严格守住 `VclodV5Codec`、`VclodRegionDiskCache`、`VclodPyramidDiskStore` **净 `<= 0` LOC**；绿灯精修后派独立冷 `e2a-verifier` 验真并落 `[checkpoint]`。
+- [x] **M1.1 [高危独立红锁 / TDD]** `[red_lock: 7f6c082f]` 由独立冷 `red-tester` 针对 `VclodV5Codec`、`VclodPyramidPageFlusher`、`VclodPyramidPageDecoder`、`VclodRegionDiskCache` 写全链路红灯契约测试：覆盖 (a) `palCount == 1 && vqCount > 0` 编解码/RMW/父级 rollup 拒绝与隔离；(b) 生产强门禁模式（`requireMaterialPaletteAdapter=true`）拦截 `optHash == 0L` 与 `IDENTITY_*` 写盘/读合并；(c) 空页（`vqCount == 0`）、既有 14 个独立默认构造单测及多色板页内单条未知方块读降级（`VclodV5CodecTest:883-884`）保持兼容。
+  - *不变量*：红灯测试单提纯测试 commit 锁 `[red_lock]`，实跑确证见红后转实装（11 run: 7 FAIL true red-lock, 4 PASS controls）。
+- [~] **M1.2 [单写者实装 + 阶段冷验]** 提取纯无状态 `VclodPaletteIntegrityGuard` 并接入 `VclodV5Codec` / `VclodPyramidPageFlusher` / `VclodPyramidPageDecoder` / `VclodRegionDiskCache`、`ClientFramePipeline` 与 `HeadlessMcaBakerMain`，严格守住 `VclodV5Codec`、`VclodRegionDiskCache`、`VclodPyramidDiskStore` **净 `<= 0` LOC**；绿灯精修后派独立冷 `e2a-verifier` 验真并落 `[checkpoint]`。
   - *不变量*：`voxelc-lod` 零新增外部/跨模块依赖；`F3+T` 重载与 `fine1m->2m` 降级零回归。
   - *验证*：`node ./scripts/run-gradle.mjs :voxelc-lod:test :voxelc-adapter:test spotlessCheck pmdBlockingMain` + `node ./scripts/run-gradle.mjs replayTrace` + `npm run radar:dup`。
 

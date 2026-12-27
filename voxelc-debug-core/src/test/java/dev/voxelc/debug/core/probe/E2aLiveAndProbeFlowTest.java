@@ -580,6 +580,195 @@ final class E2aLiveAndProbeFlowTest {
         }
     }
 
+    @Test
+    void e2aLiveWarmModeWaitsPostTeleportRelativeWindowAndDrainsDirtyPages(@TempDir Path tempDir)
+            throws Exception {
+        String nonce = "nonce-warm-post-tp";
+        MockLiveServer srv = new MockLiveServer(nonce);
+        srv.metricFrameSeq.set(5_000);
+        srv.initialDirtyRegions.set(4);
+        srv.dirtyDrainStatusPolls.set(20);
+        srv.midFlightGeneratedDeltaBytes.set(1_024L);
+        try (HttpClient http =
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()) {
+            Path verdictFile = tempDir.resolve("warm_post_tp_verdict.json");
+            RunOutcome res =
+                    invokeE2aLive(
+                            http,
+                            srv.port(),
+                            tempDir,
+                            List.of(
+                                    "--reuse-running",
+                                    "--keep-running",
+                                    "--quick",
+                                    "--skip-flight-audit",
+                                    "--mode",
+                                    "warm",
+                                    "--nonce",
+                                    nonce,
+                                    "--out",
+                                    verdictFile.toString()),
+                            0L,
+                            20L);
+
+            assertEquals(
+                    0,
+                    res.rc(),
+                    "Warm mode must drain old-location dirty pages before statusStart; err="
+                            + res.stderr()
+                            + " out="
+                            + res.stdout());
+            Map<String, Object> verdict =
+                    asMap(parseJson(Files.readString(verdictFile, StandardCharsets.UTF_8)));
+            assertEquals(
+                    0L,
+                    ((Number) verdict.get("vclodBytesWritten")).longValue(),
+                    "Pre-existing dirty flush must complete BEFORE seg1 statusStart (zero fake write-amp)");
+            assertEquals(
+                    0.0,
+                    ((Number) verdict.get("vclodWriteAmp")).doubleValue(),
+                    1e-6,
+                    "vclodWriteAmp must stay 0.0 when old dirty pages drained during warmup");
+
+            Path csvSidecar = verdictFile.resolveSibling(String.valueOf(verdict.get("framesCsv")));
+            long firstSeg1Frame = firstSegmentFrame(csvSidecar, "seg1");
+            assertTrue(
+                    firstSeg1Frame >= 5_600L,
+                    "Warm mode must wait >=600 post-teleport frames even when boot frame >=2500; firstSeg1Frame="
+                            + firstSeg1Frame);
+        } finally {
+            srv.close();
+        }
+    }
+
+    @Test
+    void e2aLiveWarmModeRespectsColdBootFrameFloorAndDeferredDirtyQuietWindow(@TempDir Path tempDir)
+            throws Exception {
+        try (HttpClient http =
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()) {
+            // Case A: fresh cold JVM boot (frame=1500, where 1500+600=2100 < 2500) still waits
+            // for the >=2500 C2 JIT floor
+            MockLiveServer coldBootSrv = new MockLiveServer("nonce-warm-cold-boot");
+            coldBootSrv.metricFrameSeq.set(1_500);
+            try {
+                Path verdictFile = tempDir.resolve("warm_cold_boot_verdict.json");
+                RunOutcome res =
+                        invokeE2aLive(
+                                http,
+                                coldBootSrv.port(),
+                                tempDir,
+                                List.of(
+                                        "--reuse-running",
+                                        "--keep-running",
+                                        "--quick",
+                                        "--skip-flight-audit",
+                                        "--mode",
+                                        "warm",
+                                        "--nonce",
+                                        "nonce-warm-cold-boot",
+                                        "--out",
+                                        verdictFile.toString()),
+                                0L,
+                                20L);
+                assertEquals(0, res.rc(), "err=" + res.stderr());
+                Map<String, Object> verdict =
+                        asMap(parseJson(Files.readString(verdictFile, StandardCharsets.UTF_8)));
+                Path csvSidecar =
+                        verdictFile.resolveSibling(String.valueOf(verdict.get("framesCsv")));
+                long firstSeg1Frame = firstSegmentFrame(csvSidecar, "seg1");
+                assertTrue(
+                        firstSeg1Frame >= 2_500L,
+                        "Fresh cold JVM boot must still wait >=2500 warmup frames; got "
+                                + firstSeg1Frame);
+            } finally {
+                coldBootSrv.close();
+            }
+
+            // Case B: warm-deferred in-RD dirty count (constant >0, flat bytesWritten) exits
+            // cleanly after quiet window without hitting maxWaitMs timeout
+            MockLiveServer deferredSrv = new MockLiveServer("nonce-warm-deferred");
+            deferredSrv.metricFrameSeq.set(5_000);
+            deferredSrv.initialDirtyRegions.set(2);
+            deferredSrv.keepDirtyDeferred.set(true);
+            try {
+                Path verdictFile = tempDir.resolve("warm_deferred_verdict.json");
+                RunOutcome res =
+                        invokeE2aLive(
+                                http,
+                                deferredSrv.port(),
+                                tempDir,
+                                List.of(
+                                        "--reuse-running",
+                                        "--keep-running",
+                                        "--quick",
+                                        "--skip-flight-audit",
+                                        "--mode",
+                                        "warm",
+                                        "--nonce",
+                                        "nonce-warm-deferred",
+                                        "--out",
+                                        verdictFile.toString()),
+                                0L,
+                                20L);
+                assertEquals(0, res.rc(), "err=" + res.stderr());
+                assertFalse(
+                        res.stderr().contains("[E2A_LIVE_WARMUP_TIMEOUT]"),
+                        "Deferred in-RD dirty regions with flat bytesWritten must settle without timeout; err="
+                                + res.stderr());
+                Map<String, Object> verdict =
+                        asMap(parseJson(Files.readString(verdictFile, StandardCharsets.UTF_8)));
+                Path csvSidecar =
+                        verdictFile.resolveSibling(String.valueOf(verdict.get("framesCsv")));
+                long firstSeg1Frame = firstSegmentFrame(csvSidecar, "seg1");
+                assertTrue(
+                        firstSeg1Frame >= 5_600L,
+                        "Expected >=5600 post-teleport frame; got " + firstSeg1Frame);
+            } finally {
+                deferredSrv.close();
+            }
+        }
+    }
+
+    @Test
+    void e2aLiveColdModeSkipsWarmPostTeleportFrameWindow(@TempDir Path tempDir) throws Exception {
+        String nonce = "nonce-cold-no-warm";
+        MockLiveServer srv = new MockLiveServer(nonce);
+        srv.metricFrameSeq.set(5_000);
+        try (HttpClient http =
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()) {
+            Path verdictFile = tempDir.resolve("cold_no_warm_verdict.json");
+            RunOutcome res =
+                    invokeE2aLive(
+                            http,
+                            srv.port(),
+                            tempDir,
+                            List.of(
+                                    "--reuse-running",
+                                    "--keep-running",
+                                    "--quick",
+                                    "--skip-flight-audit",
+                                    "--mode",
+                                    "cold",
+                                    "--nonce",
+                                    nonce,
+                                    "--out",
+                                    verdictFile.toString()),
+                            0L,
+                            20L);
+            assertEquals(0, res.rc(), "err=" + res.stderr());
+            Map<String, Object> verdict =
+                    asMap(parseJson(Files.readString(verdictFile, StandardCharsets.UTF_8)));
+            Path csvSidecar = verdictFile.resolveSibling(String.valueOf(verdict.get("framesCsv")));
+            long firstSeg1Frame = firstSegmentFrame(csvSidecar, "seg1");
+            assertTrue(
+                    firstSeg1Frame < 5_300L,
+                    "--mode cold must not wait 600 warm frames; got firstSeg1Frame="
+                            + firstSeg1Frame);
+        } finally {
+            srv.close();
+        }
+    }
+
     // -------------------------------------------------------------------------
     // 2. ProbeCommand end-to-end tests
     // -------------------------------------------------------------------------
@@ -1034,6 +1223,17 @@ final class E2aLiveAndProbeFlowTest {
 
     private static RunOutcome invokeE2aLive(
             HttpClient http, int port, Path tempDir, List<String> args) throws Exception {
+        return invokeE2aLive(http, port, tempDir, args, 0L, 0L);
+    }
+
+    private static RunOutcome invokeE2aLive(
+            HttpClient http,
+            int port,
+            Path tempDir,
+            List<String> args,
+            long flightStepMs,
+            long settleCapMs)
+            throws Exception {
         ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
         ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
         Path nonexistentInst = tempDir.resolve("nonexistent-instance.json");
@@ -1049,12 +1249,22 @@ final class E2aLiveAndProbeFlowTest {
                                 args,
                                 new PrintStream(outBuf, true, StandardCharsets.UTF_8),
                                 new PrintStream(errBuf, true, StandardCharsets.UTF_8),
-                                0L,
-                                0L);
+                                flightStepMs,
+                                settleCapMs);
         return new RunOutcome(
                 rc,
                 outBuf.toString(StandardCharsets.UTF_8),
                 errBuf.toString(StandardCharsets.UTF_8));
+    }
+
+    private static long firstSegmentFrame(Path framesCsv, String segment) throws IOException {
+        for (String line : Files.readAllLines(framesCsv, StandardCharsets.UTF_8)) {
+            if (line.startsWith(segment + ",")) {
+                String[] cols = line.split(",");
+                return Long.parseLong(cols[1]);
+            }
+        }
+        throw new AssertionError("No rows found for segment '" + segment + "' in " + framesCsv);
     }
 
     private static RunOutcome runCli(Path tempDir, int port, String... subArgs) throws Exception {
@@ -1158,6 +1368,11 @@ final class E2aLiveAndProbeFlowTest {
         final AtomicInteger metricFrameSeq = new AtomicInteger(0);
         final AtomicReference<Double> frameIntervalMs = new AtomicReference<>(10.0);
         final AtomicBoolean injectFrameDropGap = new AtomicBoolean(false);
+        final AtomicInteger initialDirtyRegions = new AtomicInteger(0);
+        final AtomicInteger dirtyDrainStatusPolls = new AtomicInteger(0);
+        final AtomicInteger statusPollCountAfterPose = new AtomicInteger(0);
+        final AtomicBoolean keepDirtyDeferred = new AtomicBoolean(false);
+        final AtomicLong midFlightGeneratedDeltaBytes = new AtomicLong(0L);
 
         final AtomicReference<String> configGetReply =
                 new AtomicReference<>("{\"clipmapMaxLod\":1,\"maxFrustumDistance\":128}");
@@ -1249,6 +1464,28 @@ final class E2aLiveAndProbeFlowTest {
             boolean midFlight = posePosts.size() >= 15;
             boolean arenaPaused = midFlight && midFlightArenaPaused.get();
             int lod0Evict = midFlight ? midFlightLod0Evictions.get() : 0;
+            int postPosePolls =
+                    posePosts.isEmpty() ? 0 : statusPollCountAfterPose.incrementAndGet();
+            int drainAt = dirtyDrainStatusPolls.get();
+            boolean drained = drainAt <= 0 || postPosePolls >= drainAt;
+            int dirtyRegions;
+            long bytesWritten;
+            if (keepDirtyDeferred.get()) {
+                dirtyRegions = initialDirtyRegions.get();
+                bytesWritten = 1024L;
+            } else if (drainAt <= 0) {
+                dirtyRegions = 0;
+                bytesWritten = 1024L;
+            } else if (drained) {
+                dirtyRegions = 0;
+                bytesWritten = 1024L + 65_536L;
+            } else {
+                int initDirty = initialDirtyRegions.get();
+                int remaining = Math.max(1, initDirty - ((postPosePolls * initDirty) / drainAt));
+                dirtyRegions = remaining;
+                bytesWritten = 1024L + ((long) postPosePolls * 2_048L);
+            }
+            long bytesGenerated = 1024L + (midFlight ? midFlightGeneratedDeltaBytes.get() : 0L);
             return "{"
                     + "\"ok\":true,\"worldLoaded\":true,\"ready\":true,\"windowIconified\":false,"
                     + "\"e2aNonce\":\""
@@ -1259,7 +1496,13 @@ final class E2aLiveAndProbeFlowTest {
                     + ","
                     + "\"totalAllocatedBytes\":10485760,\"voxelcClientAllocatedBytes\":10485760,"
                     + "\"gcCollectionCount\":0,\"gcCollectionTimeMs\":0,\"gcName\":\"G1 Young Generation\","
-                    + "\"vclodBytesWritten\":1024,\"vclodBytesGenerated\":1024,"
+                    + "\"vclodBytesWritten\":"
+                    + bytesWritten
+                    + ",\"vclodBytesGenerated\":"
+                    + bytesGenerated
+                    + ",\"vclodDirtyRegions\":"
+                    + dirtyRegions
+                    + ","
                     + "\"vramUsedBytes\":524288000,\"horizonHoleCount\":0,\"liveThreadCount\":16,"
                     + "\"viewportWidth\":2560,\"viewportHeight\":1440,\"renderDistance\":12,"
                     + "\"policyMaxActiveLod\":"

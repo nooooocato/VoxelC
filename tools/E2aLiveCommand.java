@@ -27,6 +27,12 @@ public final class E2aLiveCommand {
     private static final Pattern VCLOD_CLOSE_PID_PATTERN =
             Pattern.compile("VoxelC \\.vclod cache closed in ([0-9.]+) ms \\(pid=(\\d+),");
 
+    static final long WARMUP_MIN_COLD_JVM_FRAMES = 2_500L;
+    static final long WARMUP_MIN_POST_TELEPORT_FRAMES = 600L;
+    static final long WARMUP_DEFAULT_MAX_WAIT_MS = 20_000L;
+    static final long WARMUP_DIRTY_QUIET_MS = 3_500L;
+    static final long WARMUP_DEFAULT_POLL_MS = 250L;
+
     private E2aLiveCommand() {}
 
     static int handleE2aLive(
@@ -208,13 +214,37 @@ public final class E2aLiveCommand {
                             y,
                             z),
                     30);
+            long postTeleportFrame =
+                    ("warm".equals(flightMode) && settleMs > 0L)
+                            ? CliSupport.queryLatestMetricFrame(http, livePort)
+                            : -1L;
             CliSupport.awaitPoseDrain(http, livePort, settleMs);
             if ("warm".equals(flightMode) && settleMs > 0L) {
-                long warmDeadline = System.nanoTime() + 15_000_000_000L;
-                while (CliSupport.queryLatestMetricFrame(http, livePort) < 2_500L
-                        && System.nanoTime() < warmDeadline) {
-                    Thread.sleep(250L);
-                }
+                boolean liveScale = settleMs >= 1_000L;
+                long warmPollMs =
+                        liveScale
+                                ? WARMUP_DEFAULT_POLL_MS
+                                : Math.min(WARMUP_DEFAULT_POLL_MS, Math.max(1L, settleMs / 4L));
+                long dirtyQuietMs =
+                        liveScale
+                                ? WARMUP_DIRTY_QUIET_MS
+                                : Math.min(WARMUP_DIRTY_QUIET_MS, Math.max(20L, settleMs * 2L));
+                long warmMaxWaitMs =
+                        liveScale
+                                ? WARMUP_DEFAULT_MAX_WAIT_MS
+                                : Math.min(
+                                        WARMUP_DEFAULT_MAX_WAIT_MS,
+                                        Math.max(500L, settleMs * 100L));
+                awaitPostTeleportWarmup(
+                        http,
+                        livePort,
+                        postTeleportFrame,
+                        WARMUP_MIN_COLD_JVM_FRAMES,
+                        WARMUP_MIN_POST_TELEPORT_FRAMES,
+                        warmMaxWaitMs,
+                        dirtyQuietMs,
+                        warmPollMs,
+                        err);
             }
             long seg1SkipUpTo = CliSupport.queryLatestMetricFrame(http, livePort);
 
@@ -1318,6 +1348,111 @@ public final class E2aLiveCommand {
             pos = end;
         }
         return sb.toString();
+    }
+
+    /**
+     * Waits after the initial setup teleport until both the relative post-teleport warmup window
+     * (preserving the cold-JVM C2 floor) and post-teleport streaming / old-location {@code .vclod5}
+     * dirty-page flushes have converged, bounded by {@code maxWaitMs}.
+     */
+    static boolean awaitPostTeleportWarmup(
+            HttpClient http,
+            int port,
+            long initialPostTeleportFrame,
+            long minColdJvmFrames,
+            long minPostTeleportFrames,
+            long maxWaitMs,
+            long dirtyQuietMs,
+            long pollIntervalMs,
+            PrintStream err)
+            throws InterruptedException {
+        long startNs = System.nanoTime();
+        long deadlineNs = startNs + Math.max(1L, maxWaitMs) * 1_000_000L;
+        long dirtyQuietNs = Math.max(0L, dirtyQuietMs) * 1_000_000L;
+        long pollMs = Math.max(1L, pollIntervalMs);
+
+        long anchorFrame = initialPostTeleportFrame;
+        long latestFrame = initialPostTeleportFrame;
+        long targetFrame =
+                anchorFrame >= 0L
+                        ? Math.max(minColdJvmFrames, anchorFrame + minPostTeleportFrames)
+                        : minColdJvmFrames;
+        int lastDirtyRegions = -1;
+        long lastBytesWritten = -1L;
+        long lastDirtyActivityNs = startNs;
+        int lastTerrainPending = -1;
+        int lastHorizonHoles = -1;
+
+        while (true) {
+            long polledFrame = CliSupport.queryLatestMetricFrame(http, port);
+            if (polledFrame >= 0L) {
+                latestFrame = Math.max(latestFrame, polledFrame);
+                if (anchorFrame < 0L) {
+                    anchorFrame = polledFrame;
+                    targetFrame = Math.max(minColdJvmFrames, anchorFrame + minPostTeleportFrames);
+                }
+            }
+            boolean frameTargetReached = anchorFrame >= 0L && latestFrame >= targetFrame;
+
+            String st = queryStatusBodyQuietly(http, port);
+            boolean streamConverged = isWarmupStatusConverged(st);
+            boolean dirtyDrained = false;
+            if (st != null) {
+                int dirtyRegions = VoxelCDebugCli.extractInt(st, "vclodDirtyRegions", 0);
+                long bytesWritten = VoxelCDebugCli.extractLong(st, "vclodBytesWritten", 0L);
+                lastTerrainPending = VoxelCDebugCli.extractInt(st, "terrainPendingCount", -1);
+                lastHorizonHoles = VoxelCDebugCli.extractInt(st, "horizonHoleCount", -1);
+                long nowNs = System.nanoTime();
+                if (lastDirtyRegions < 0
+                        || dirtyRegions != lastDirtyRegions
+                        || bytesWritten != lastBytesWritten) {
+                    if (lastDirtyRegions >= 0) {
+                        lastDirtyActivityNs = nowNs;
+                    }
+                    lastDirtyRegions = dirtyRegions;
+                    lastBytesWritten = bytesWritten;
+                }
+                dirtyDrained = dirtyRegions == 0 || (nowNs - lastDirtyActivityNs) >= dirtyQuietNs;
+            }
+            if (frameTargetReached && streamConverged && dirtyDrained) {
+                return true;
+            }
+            long remNs = deadlineNs - System.nanoTime();
+            if (remNs <= 0L) {
+                if (err != null) {
+                    err.printf(
+                            Locale.ROOT,
+                            "[E2A_LIVE_WARMUP_TIMEOUT] anchorFrame=%d latestFrame=%d targetFrame=%d dirtyRegions=%d terrainPending=%d horizonHoles=%d%n",
+                            anchorFrame,
+                            latestFrame,
+                            targetFrame,
+                            lastDirtyRegions,
+                            lastTerrainPending,
+                            lastHorizonHoles);
+                }
+                return false;
+            }
+            Thread.sleep(Math.min(pollMs, Math.max(1L, remNs / 1_000_000L)));
+        }
+    }
+
+    private static String queryStatusBodyQuietly(HttpClient http, int port) {
+        try {
+            var res = VoxelCDebugCli.get(http, port, "/api/automation/status", 10);
+            return res.statusCode() == 200 ? res.body() : null;
+        } catch (Exception _) {
+            return null;
+        }
+    }
+
+    private static boolean isWarmupStatusConverged(String st) {
+        return st != null
+                && !st.contains("\"arenaPaused\":true")
+                && !st.contains("\"horizonNearPending\":true")
+                && VoxelCDebugCli.extractInt(st, "horizonHoleCount", 1) == 0
+                && VoxelCDebugCli.extractInt(st, "terrainPendingCount", 1) == 0
+                && VoxelCDebugCli.extractInt(st, "terrainPendingUploadCount", 0) == 0
+                && VoxelCDebugCli.extractInt(st, "steadyFrames", 0) >= 2;
     }
 
     private static void sleepRemainder(long startNs, long targetMs) throws InterruptedException {

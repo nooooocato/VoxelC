@@ -22,7 +22,11 @@
   - *验证*：全量 `check` + `spotlessCheck` + `pmdBlocking*` + `jscpd 1.48%` + `L1.5 replayTrace`（5/5，`pageEncodeMs=1.780 ms`）+ `gpuSmoke` 全绿；低负载实机 `task-1779` `[RT_SLOW_SUM]` 5,000 帧仅 `22` 帧 `>1.5 ms`（`Leg A/B/C` 19/4,000 = `0.47%`）、`exitFlushMs=11.05 ms`、`fastFlightAudit` 与 `offlineCacheAudit` 全 `0`（干净 `HEAD` 下终局 Lane-4 复验入 Phase 5）。
 
 ## Phase 5 — Final Full-Suite Gate, Cold 6-Axis Review & Final Cold `visual-playtest`
-- [~] **M5.1 [终局验真]** 全量 `npm run verify`、`replayTrace`、`gpuSmoke`、全量冷启动 `e2a-run` + `verify-verdict`、全量 `e2a-live` + `verify-verdict`；派独立冷审做 6 轴审查，并派独立零源码冷 `playtester` 实跑复验海洋昼/夜、海带、测试台洁净度与远景无回归（终局不自动归档，备齐报告交人类签字）。
+- [x] **M5.1 [终局验真]** 全量headless 门禁（`check:ledger`、`oxlint`、`test:scripts`、`spotlessCheck`、全 6 模块 `check`、`pmdBlocking*`、`jscpd 1.48%`、`replayTrace` 5/5、`gpuSmoke` 53/53）、干净 `HEAD` 全量 Lane-2 `e2a-run --profile full` + `verify-verdict --base 4727c896`（100% 绿签）、干净 `HEAD` Lane-4 `e2a-live` 复验、独立 6 轴冷审 + Review Fixes 冷复验，以及独立零源码冷 `playtester` 终局实跑（停在 HITL #4 待人类拍板，不自动归档）。
+
+## Phase: Review Fixes
+- [x] **RF1 [先红后绿 TDD]** 修复独立 6 轴冷审（`32ebab3a`）指出的 4 项阻断缺陷与 4 处 Zero Bonsai 0-caller 重载：`VoxelCDebugExtension.NO_OP` 生产零分配修复、`E2aScopeClassifier` 子模块 `*/build.gradle*` 与 `Stage1CruiseInterleavePolicy` 分域补盲 + `CliSupport.runGitWithExit` 无效 `--base` fail-closed + `E2aLiveEvaluator` 顶层 JSON `localMemBytes`、`ClientAutomationController` 测试台隔离失败/异常/切世界原子回滚与 `volatile`/`synchronized` 并发加固、`HandCaptureDiagnostics` 渲染线程快照消除 `IO_EXECUTOR` 跨线程读 MC 状态（`ClientCaptureService` `765L < 800L`）。
+  - *红灯记录*：`VoxelCDebugExtensionTest`（`NO_OP` 触发 `AssertionError`）、`DomainScopedE2aPlanAndVerdictTest`（`voxelc-adapter/build.gradle` 误落 `OFFLINE`）、`ClientAutomationControllerTest`（失败后 `CLIPMAP_MAX_LOD` 残留 `0`）三组测试均先实跑见红，实装后全绿；独立 6 轴冷复验转 `PASS_WITH_CONTRACT_MUTATION`（零阻断缺陷）。
 
 ---
 ### Phase Checkpoints & Handoff Log
@@ -30,3 +34,4 @@
 - **Phase 2 `[checkpoint: c2023992]`**：`raster_translucent.slang` 海洋近中距通透度贴近原版（`[0.65, 0.96] * R_live` 平滑过渡 `L0↔L1`），`gpuSmoke` + `e2a-run --profile shader_optics --auto-escalate`（`B1 maxDeltaE=2.38`, `P33 deltaE=0.00`）+ `terrain_canopy` 实测近水亮度差 `+0.41` 全绿。
 - **Phase 3 `[checkpoint: 48348810]`**：修复 `CutSetTreeQueries`/`CutSetSolverPacingState`/`CutSetCowReplacementPlanner` 脏超节点单层降级裂柱与静置态 COW 刷新后不唤醒 coarsen 漏洞（`CutSetMaskSolver.java` 净 `-2` LOC），342/342 LOD 测试 + `replayTrace` 5/5 + 全量冷启动 Lane-2 `e2a-run --profile full` 5 场景全绿。
 - **Phase 4 `[checkpoint: 5e40d0bf]`**：消除 `hasShiftDown()` `5.4 GB` 分配、`Stage1CruiseInterleavePolicy` 12s 误锁、`CutSetSolverPacingState` 紧急换手与 Phase-6 `applyDelta` 叠加、`CutSetTreeQueries` `fine1m`/`rehash` 抖动、`VvlErrorTracker` 20 Hz 误轮询及 `LodPreset`/`VulkanRenderGraphCommandSink`/`ClientFrameVramAuditService` 零分配，同步修复 `F3+T` `.vclod5` 预刷盘竞态与 `testbench` 缓存隔离；89/89 模块测试 + PMD + `replayTrace` 5/5 + `gpuSmoke` 全绿，`fastFlightAudit` / `offlineCacheAudit` 全 `0`。
+- **Phase 5 & Review Fixes `[checkpoint: 37d0b601]`**：4 项冷审阻断缺陷先红后绿收口；干净 `HEAD` Lane-2 `e2a-run --profile full` + `verify-verdict --base 4727c896` 100% 绿签；独立 6 轴冷复验 `PASS_WITH_CONTRACT_MUTATION`；独立零源码冷试吃确认初载零花屏、海洋昼夜通透度与克制海带/测试台洁净度/手部诊断全部 PASS（`0` VVL），另暴露 Lane-2 VVL 75 m/s 冷飞急冻 `freecam-explore` `ringMis/staleLod0` 与高负载宿主机下 Lane-4 `rtVoxelCP99Ms` 噪声，均如实上呈 HITL #4 拍板。

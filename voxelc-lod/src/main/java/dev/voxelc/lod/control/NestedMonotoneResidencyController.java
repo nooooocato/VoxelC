@@ -1,6 +1,5 @@
 package dev.voxelc.lod.control;
 
-import dev.voxelc.schema.layout.PackedNodeKey;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -407,7 +406,10 @@ public final class NestedMonotoneResidencyController {
         // 3. Uploads (parents must precede children in plan order; mark hidden parents first)
         for (CutSetMaskSolver.PlannedUpload pu : plan.plannedUploads()) {
             if (pu.preUploadOnly()) {
-                pacingState.stagedUploader.recordStagedUploaded(pu.ticket().tieredNodeKey());
+                pacingState.stagedUploader.recordStagedUploaded(
+                        pu.ticket().tieredNodeKey(),
+                        pu.ticket().derivedChild(),
+                        pu.ticket().lodLevel());
                 continue;
             }
             cache.registerResident(
@@ -548,14 +550,16 @@ public final class NestedMonotoneResidencyController {
             }
         }
 
-        // Atomic column rollback for staged multi-ny flips: if ANY vertical sibling root in the
-        // staged column failed (even a fresh upload on another ny slice), fail ALL sibling roots
-        // in that horizontal column before committing staged or fresh uploads so CPU/GPU stay in
-        // lockstep and never mix LODs.
-        if (!stagedCommits.isEmpty() && !failedGroups.isEmpty()) {
-            propagateStagedColumnFailures(
+        // Atomic column rollback for multi-ny super-node transitions: if ANY vertical sibling root
+        // in the column failed, fail ALL sibling roots (staged commits, fresh uploads, 0-upload
+        // reparents, and forRefinement hides) in that horizontal column before committing so
+        // CPU/GPU stay in lockstep and never mix LODs.
+        if (!failedGroups.isEmpty()) {
+            StagedAtomicColumnUploader.propagateColumnFailures(
                     stagedCommits,
                     plannedUploads,
+                    plan.plannedReparents(),
+                    plan.plannedHides(),
                     newUploadParentMap,
                     failedGroups,
                     capacityFailedGroups);
@@ -751,7 +755,10 @@ public final class NestedMonotoneResidencyController {
             return;
         }
         if (outcome == HorizonArenaPort.ApplyResult.OUTCOME_UPLOADED) {
-            pacingState.stagedUploader.recordStagedUploaded(pu.ticket().tieredNodeKey());
+            pacingState.stagedUploader.recordStagedUploaded(
+                    pu.ticket().tieredNodeKey(),
+                    pu.ticket().derivedChild(),
+                    pu.ticket().lodLevel());
         } else if (outcome == HorizonArenaPort.ApplyResult.OUTCOME_EMPTY_GEOMETRY
                 || outcome == HorizonArenaPort.ApplyResult.OUTCOME_EMPTY_SHED) {
             pacingState.stagedUploader.recordStagedEmpty(pu.ticket().tieredNodeKey());
@@ -790,78 +797,8 @@ public final class NestedMonotoneResidencyController {
         }
     }
 
-    private static void propagateStagedColumnFailures(
-            List<CutSetMaskSolver.PlannedUpload> stagedCommits,
-            List<CutSetMaskSolver.PlannedUpload> plannedUploads,
-            PrimitiveLongLongMap newUploadParentMap,
-            PrimitiveLongHashSet failedGroups,
-            PrimitiveLongHashSet capacityFailedGroups) {
-        PrimitiveLongHashSet stagedCols = new PrimitiveLongHashSet(4);
-        for (int i = 0, n = stagedCommits.size(); i < n; i++) {
-            long gRoot =
-                    resolveGroupRoot(
-                            stagedCommits.get(i).ticket().tieredNodeKey(), newUploadParentMap);
-            stagedCols.add(horizontalGroupColumnKey(gRoot));
-        }
-        boolean anyColFailed = false;
-        boolean anyCapFailed = false;
-        for (int i = 0, n = plannedUploads.size(); i < n; i++) {
-            CutSetMaskSolver.PlannedUpload pu = plannedUploads.get(i);
-            if (pu.preUploadOnly() || pu.ticket().replacesExistingSlot()) {
-                continue;
-            }
-            long gRoot = resolveGroupRoot(pu.ticket().tieredNodeKey(), newUploadParentMap);
-            if (failedGroups.contains(gRoot)
-                    && stagedCols.contains(horizontalGroupColumnKey(gRoot))) {
-                anyColFailed = true;
-                if (capacityFailedGroups.contains(gRoot)) {
-                    anyCapFailed = true;
-                }
-            }
-        }
-        if (!anyColFailed) {
-            return;
-        }
-        for (int i = 0, n = stagedCommits.size(); i < n; i++) {
-            long gRoot =
-                    resolveGroupRoot(
-                            stagedCommits.get(i).ticket().tieredNodeKey(), newUploadParentMap);
-            failedGroups.add(gRoot);
-            if (anyCapFailed) {
-                capacityFailedGroups.add(gRoot);
-            }
-        }
-        for (int i = 0, n = plannedUploads.size(); i < n; i++) {
-            CutSetMaskSolver.PlannedUpload pu = plannedUploads.get(i);
-            if (pu.preUploadOnly() || pu.ticket().replacesExistingSlot()) {
-                continue;
-            }
-            long gRoot = resolveGroupRoot(pu.ticket().tieredNodeKey(), newUploadParentMap);
-            if (stagedCols.contains(horizontalGroupColumnKey(gRoot))) {
-                failedGroups.add(gRoot);
-                if (anyCapFailed) {
-                    capacityFailedGroups.add(gRoot);
-                }
-            }
-        }
-    }
-
-    private static long horizontalGroupColumnKey(long tieredRootKey) {
-        long canon = PackedNodeKey.stripTier(tieredRootKey);
-        return PackedNodeKey.columnKey(
-                PackedNodeKey.nodeShift(canon), PackedNodeKey.nx(canon), PackedNodeKey.nz(canon));
-    }
-
     private static long resolveGroupRoot(long key, PrimitiveLongLongMap newUploadParentMap) {
-        long cur = key;
-        for (int hops = 0; hops < 8; hops++) {
-            long parent = newUploadParentMap.getOrDefault(cur, Long.MIN_VALUE);
-            if (parent == Long.MIN_VALUE || parent == PyramidResidencyCache.NO_PARENT) {
-                return cur;
-            }
-            cur = parent;
-        }
-        return cur;
+        return StagedAtomicColumnUploader.resolveGroupRoot(key, newUploadParentMap);
     }
 
     /**

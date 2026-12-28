@@ -58,6 +58,7 @@ final class StagedAtomicColumnUploader {
     private boolean abortRequested;
     private final PrimitiveLongHashSet stagedResidentKeys = new PrimitiveLongHashSet(64);
     private final PrimitiveLongHashSet stagedEmptyKeys = new PrimitiveLongHashSet(16);
+    private final PrimitiveLongLongMap stagedDerivedLodByKey = new PrimitiveLongLongMap(16);
     private final PrimitiveLongHashSet currentPlanKeysScratch = new PrimitiveLongHashSet(64);
 
     void reset() {
@@ -70,6 +71,7 @@ final class StagedAtomicColumnUploader {
         abortRequested = false;
         stagedResidentKeys.clearAndTrim(256);
         stagedEmptyKeys.clearAndTrim(64);
+        stagedDerivedLodByKey.clear();
     }
 
     void requestAbort() {
@@ -98,231 +100,19 @@ final class StagedAtomicColumnUploader {
         return active && !rootBootstrap;
     }
 
-    boolean isKeyStaged(long tieredKey) {
-        return active
-                && (stagedResidentKeys.contains(tieredKey) || stagedEmptyKeys.contains(tieredKey));
-    }
-
-    boolean hasStagedResidents() {
-        return active && !stagedResidentKeys.isEmpty();
-    }
-
-    boolean canFastStageRefineColumn(long columnGroupKey, int warmStageCap) {
-        return warmStageCap < Integer.MAX_VALUE
-                && (!active || (!rootBootstrap && activeColumnGroupKey == columnGroupKey));
-    }
-
-    boolean tryFastStageL2RefineBatch(
-            CutSetMaskSolver.RefineColumnGroup group,
-            long frameIndex,
-            LodDesiredField.BaselineRingRadii radii,
-            ColumnEmptyMaskView mask,
-            PyramidDataSource dataSource,
-            PyramidResidencyCache cache,
-            DualWatermarkPressureController.ControlDirective directive,
-            int warmStageCap,
-            int warmFrameRoom,
-            int[] counters,
-            List<UploadTicket> uploads,
-            List<CutSetMaskSolver.PlannedUpload> plannedUploads,
-            PrimitiveLongHashSet uploadedKeySet,
-            PrimitiveLongHashSet hideSet,
-            PrimitiveLongHashSet retireSet,
-            int[] stats,
-            boolean[] pendingWork,
-            boolean[] asyncLoadPending) {
-        long sampleCanon = group.members().get(0).node().canonicalKey;
-        long colGroupKey = CutSetMaskSolver.horizontalColumnGroupKey(sampleCanon, false);
-        if (!canFastStageRefineColumn(colGroupKey, warmStageCap)) {
-            return false;
-        }
-        boolean resuming = isActiveRefineStage(colGroupKey);
-        List<CutSetMaskSolver.PlannedUpload> unstaged =
-                new ArrayList<>(Math.min(warmFrameRoom + 1, 32));
-        int[] localDerived = {0};
-        for (CutSetMaskSolver.RefineCandidate cand : group.members()) {
-            PyramidResidencyCache.NodeEntry parent = cand.node();
-            boolean zoomDriven =
-                    cand.desired().zoomBoosted()
-                            && cand.desired().nearestDistMeters()
-                                    > CutSetMaskSolver.ringRadiusForLod(parent.lodLevel - 1, radii);
-            if (zoomDriven && !directive.allowZoomBoost()) {
-                return true;
-            }
-            int x0 = PackedNodeKey.originSectionX(parent.canonicalKey);
-            int y0 = PackedNodeKey.originSectionY(parent.canonicalKey);
-            int z0 = PackedNodeKey.originSectionZ(parent.canonicalKey);
-            int ext = PackedNodeKey.extentSections(parent.canonicalKey);
-            for (int sx = x0; sx < x0 + ext; sx++) {
-                for (int sy = y0; sy < y0 + ext; sy++) {
-                    for (int sz = z0; sz < z0 + ext; sz++) {
-                        long childCanon = PackedNodeKey.fromSection(0, sx, sy, sz);
-                        long childTiered = PackedNodeKey.withTier(childCanon, ResidencyTier.L1_2M);
-                        if (resuming && isKeyStaged(childTiered)) {
-                            continue;
-                        }
-                        if (!CutSetTreeQueries.hasNonRetiredFallbackRootInBounds(
-                                        childCanon, cache, retireSet)
-                                && !dataSource.hasNonEmptyTerrainInBounds(childCanon)) {
-                            continue;
-                        }
-                        if (CutSetMaskSolver.classifyL0Coverage(childCanon, mask, dataSource)
-                                == CutSetMaskSolver.L0Coverage.ALL_L0) {
-                            continue;
-                        }
-                        if (cache.isResident(childTiered)
-                                && !CutSetMaskSolver.containsKey(retireSet, childTiered)) {
-                            PyramidResidencyCache.NodeEntry existingL1 = cache.entry(childTiered);
-                            if (existingL1 != null
-                                    && existingL1.parentTieredKey
-                                            == PyramidResidencyCache.NO_PARENT) {
-                                continue;
-                            }
-                            return true;
-                        }
-                        if (cache.isInQuarantine(childTiered)) {
-                            pendingWork[0] = true;
-                            return true;
-                        }
-                        if (uploadedKeySet.contains(childTiered)
-                                && !CutSetMaskSolver.containsKey(retireSet, childTiered)) {
-                            return true;
-                        }
-                        CutSetMaskSolver.ChildTicketOutcome outcome =
-                                CutSetTreeQueries.buildChildTicketOrDerived(
-                                        parent.canonicalKey,
-                                        parent.lodLevel,
-                                        childCanon,
-                                        ResidencyTier.L1_2M,
-                                        1,
-                                        0,
-                                        frameIndex,
-                                        mask,
-                                        dataSource,
-                                        localDerived);
-                        if (outcome.unavailable()) {
-                            pendingWork[0] = true;
-                            asyncLoadPending[0] = true;
-                            return true;
-                        }
-                        if (outcome.emptyAirSkip()) {
-                            continue;
-                        }
-                        unstaged.add(
-                                new CutSetMaskSolver.PlannedUpload(
-                                        outcome.ticket(),
-                                        parent.tieredKey,
-                                        PyramidResidencyCache.NodeResidencyState.ACTIVE,
-                                        zoomDriven,
-                                        false,
-                                        false));
-                        if (unstaged.size() > warmFrameRoom) {
-                            commitFastBatchCounters(
-                                    colGroupKey,
-                                    sampleCanon,
-                                    frameIndex,
-                                    warmFrameRoom,
-                                    unstaged,
-                                    uploads,
-                                    plannedUploads,
-                                    uploadedKeySet,
-                                    hideSet,
-                                    localDerived[0],
-                                    stats,
-                                    counters,
-                                    pendingWork);
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-        if (resuming && !unstaged.isEmpty() && hasStagedResidents()) {
-            commitFastBatchCounters(
-                    colGroupKey,
-                    sampleCanon,
-                    frameIndex,
-                    warmFrameRoom,
-                    unstaged,
-                    uploads,
-                    plannedUploads,
-                    uploadedKeySet,
-                    hideSet,
-                    localDerived[0],
-                    stats,
-                    counters,
-                    pendingWork);
-            return true;
-        }
-        return false;
-    }
-
-    private void commitFastBatchCounters(
-            long colGroupKey,
-            long sampleCanon,
-            long frameIndex,
-            int warmFrameRoom,
-            List<CutSetMaskSolver.PlannedUpload> unstaged,
-            List<UploadTicket> uploads,
-            List<CutSetMaskSolver.PlannedUpload> plannedUploads,
-            PrimitiveLongHashSet uploadedKeySet,
-            PrimitiveLongHashSet hideSet,
-            int derivedCount,
-            int[] stats,
-            int[] counters,
-            boolean[] pendingWork) {
-        int emitted =
-                emitFastRefinePreUploadBatch(
-                        colGroupKey,
-                        sampleCanon,
-                        frameIndex,
-                        warmFrameRoom,
-                        unstaged,
-                        uploads,
-                        plannedUploads,
-                        uploadedKeySet,
-                        hideSet);
-        stats[1] += derivedCount;
-        counters[0] = Math.max(0, counters[0] - emitted);
-        counters[1] = Math.max(0, counters[1] - emitted);
-        pendingWork[0] = true;
-    }
-
-    int emitFastRefinePreUploadBatch(
-            long columnGroupKey,
-            long sampleCanonicalKey,
-            long frameIndex,
-            int maxEmit,
-            List<CutSetMaskSolver.PlannedUpload> unstagedPlanned,
-            List<UploadTicket> outUploads,
-            List<CutSetMaskSolver.PlannedUpload> outPlanned,
-            PrimitiveLongHashSet uploadedKeySet,
-            PrimitiveLongHashSet hideSet) {
-        active = true;
-        rootBootstrap = false;
-        activeColumnGroupKey = columnGroupKey;
-        activeSampleCanonicalKey = sampleCanonicalKey;
-        lastTouchedFrame = frameIndex;
-        touchedThisFrame = true;
-        int emitted = 0;
-        for (int i = 0, n = unstagedPlanned.size(); i < n && emitted < maxEmit; i++) {
-            CutSetMaskSolver.PlannedUpload pu = unstagedPlanned.get(i);
-            long key = pu.ticket().tieredNodeKey();
-            outUploads.add(pu.ticket());
-            uploadedKeySet.add(key);
-            outPlanned.add(pu.asPreUploadOnly());
-            hideSet.add(key);
-            emitted++;
-        }
-        return emitted;
-    }
-
     void setActiveSampleCanonicalKey(long sampleCanonicalKey) {
         this.activeSampleCanonicalKey = sampleCanonicalKey;
     }
 
     void recordStagedUploaded(long tieredKey) {
+        recordStagedUploaded(tieredKey, false, 0);
+    }
+
+    void recordStagedUploaded(long tieredKey, boolean derivedChild, int lodLevel) {
         stagedResidentKeys.add(tieredKey);
+        if (derivedChild) {
+            stagedDerivedLodByKey.put(tieredKey, lodLevel);
+        }
     }
 
     void recordStagedEmpty(long tieredKey) {
@@ -338,6 +128,7 @@ final class StagedAtomicColumnUploader {
         abortRequested = false;
         stagedResidentKeys.clearAndTrim(256);
         stagedEmptyKeys.clearAndTrim(64);
+        stagedDerivedLodByKey.clear();
     }
 
     void beginSolveFrame(
@@ -601,9 +392,37 @@ final class StagedAtomicColumnUploader {
                 continue;
             }
             if (resumingThisColumn && stagedResidentKeys.contains(key)) {
-                outStagedCommitUploads.add(pu);
+                CutSetMaskSolver.PlannedUpload commitPu = pu;
+                long stagedDerivedLod = stagedDerivedLodByKey.getOrDefault(key, -1L);
+                if (stagedDerivedLod >= 0L && !pu.ticket().derivedChild()) {
+                    // The staged GPU slot holds coarse Clip-Derived geometry while native data
+                    // arrived before flip; preserve derivedChild=true & staged lodLevel so Phase-4
+                    // upgradeDerivedNodesToNative performs a clean COW replacement instead of
+                    // permanently locking coarse geometry as NATIVE.
+                    UploadTicket t = pu.ticket();
+                    UploadTicket derivedTicket =
+                            new UploadTicket(
+                                    t.tieredNodeKey(),
+                                    (int) stagedDerivedLod,
+                                    t.nodeShift(),
+                                    t.fine1m(),
+                                    true,
+                                    t.replacesExistingSlot(),
+                                    t.estimatedVoxelQuads(),
+                                    t.estimatedGeneralQuads(),
+                                    t.submissionFrame());
+                    commitPu =
+                            new CutSetMaskSolver.PlannedUpload(
+                                    derivedTicket,
+                                    pu.parentTieredKey(),
+                                    pu.initialState(),
+                                    pu.zoomBoosted(),
+                                    pu.hiddenByL0(),
+                                    pu.urgentRdEdge());
+                }
+                outStagedCommitUploads.add(commitPu);
                 stagedCommitted++;
-                if (pu.initialState() == PyramidResidencyCache.NodeResidencyState.ACTIVE) {
+                if (commitPu.initialState() == PyramidResidencyCache.NodeResidencyState.ACTIVE) {
                     unhideSet.add(key);
                 }
                 continue;
@@ -621,5 +440,120 @@ final class StagedAtomicColumnUploader {
             }
         }
         return StageDecision.COMMIT_NOW;
+    }
+
+    /**
+     * Propagates any partial failure in a multi-{@code ny} super-node column ({@code nodeShift >=
+     * 2}) across all staged commits, fresh uploads, 0-upload {@link
+     * CutSetMaskSolver.PlannedReparent}s, and {@code forRefinement} {@link
+     * CutSetMaskSolver.PlannedHide}s sharing the same horizontal column key so CPU/GPU stay in
+     * strict vertical lockstep without mixing LODs.
+     */
+    static void propagateColumnFailures(
+            List<CutSetMaskSolver.PlannedUpload> stagedCommits,
+            List<CutSetMaskSolver.PlannedUpload> plannedUploads,
+            List<CutSetMaskSolver.PlannedReparent> plannedReparents,
+            List<CutSetMaskSolver.PlannedHide> plannedHides,
+            PrimitiveLongLongMap newUploadParentMap,
+            PrimitiveLongHashSet failedGroups,
+            PrimitiveLongHashSet capacityFailedGroups) {
+        if (failedGroups.isEmpty()) {
+            return;
+        }
+        PrimitiveLongHashSet failedCols = null;
+        PrimitiveLongHashSet capFailedCols = null;
+        for (int i = 0, n = plannedUploads.size(); i < n; i++) {
+            CutSetMaskSolver.PlannedUpload pu = plannedUploads.get(i);
+            if (pu.preUploadOnly() || pu.ticket().replacesExistingSlot()) {
+                continue;
+            }
+            long gRoot = resolveGroupRoot(pu.ticket().tieredNodeKey(), newUploadParentMap);
+            if (!failedGroups.contains(gRoot)
+                    || PackedNodeKey.nodeShift(PackedNodeKey.stripTier(gRoot)) < 2) {
+                continue;
+            }
+            long colKey = horizontalGroupColumnKey(gRoot);
+            if (failedCols == null) {
+                failedCols = new PrimitiveLongHashSet(4);
+            }
+            failedCols.add(colKey);
+            if (capacityFailedGroups.contains(gRoot)) {
+                if (capFailedCols == null) {
+                    capFailedCols = new PrimitiveLongHashSet(4);
+                }
+                capFailedCols.add(colKey);
+            }
+        }
+        if (failedCols == null) {
+            return;
+        }
+        for (int i = 0, n = stagedCommits.size(); i < n; i++) {
+            long gRoot =
+                    resolveGroupRoot(
+                            stagedCommits.get(i).ticket().tieredNodeKey(), newUploadParentMap);
+            markGroupIfColumnFailed(
+                    gRoot, failedCols, capFailedCols, failedGroups, capacityFailedGroups);
+        }
+        for (int i = 0, n = plannedUploads.size(); i < n; i++) {
+            CutSetMaskSolver.PlannedUpload pu = plannedUploads.get(i);
+            if (pu.preUploadOnly() || pu.ticket().replacesExistingSlot()) {
+                continue;
+            }
+            long gRoot = resolveGroupRoot(pu.ticket().tieredNodeKey(), newUploadParentMap);
+            markGroupIfColumnFailed(
+                    gRoot, failedCols, capFailedCols, failedGroups, capacityFailedGroups);
+        }
+        for (int i = 0, n = plannedReparents.size(); i < n; i++) {
+            long gRoot =
+                    resolveGroupRoot(
+                            plannedReparents.get(i).newParentTieredKey(), newUploadParentMap);
+            markGroupIfColumnFailed(
+                    gRoot, failedCols, capFailedCols, failedGroups, capacityFailedGroups);
+        }
+        for (int i = 0, n = plannedHides.size(); i < n; i++) {
+            CutSetMaskSolver.PlannedHide ph = plannedHides.get(i);
+            if (!ph.forRefinement()) {
+                continue;
+            }
+            long gRoot = resolveGroupRoot(ph.tieredKey(), newUploadParentMap);
+            markGroupIfColumnFailed(
+                    gRoot, failedCols, capFailedCols, failedGroups, capacityFailedGroups);
+        }
+    }
+
+    private static void markGroupIfColumnFailed(
+            long gRoot,
+            PrimitiveLongHashSet failedCols,
+            PrimitiveLongHashSet capFailedCols,
+            PrimitiveLongHashSet failedGroups,
+            PrimitiveLongHashSet capacityFailedGroups) {
+        if (PackedNodeKey.nodeShift(PackedNodeKey.stripTier(gRoot)) < 2) {
+            return;
+        }
+        long colKey = horizontalGroupColumnKey(gRoot);
+        if (failedCols.contains(colKey)) {
+            failedGroups.add(gRoot);
+            if (capFailedCols != null && capFailedCols.contains(colKey)) {
+                capacityFailedGroups.add(gRoot);
+            }
+        }
+    }
+
+    static long horizontalGroupColumnKey(long tieredRootKey) {
+        long canon = PackedNodeKey.stripTier(tieredRootKey);
+        return PackedNodeKey.columnKey(
+                PackedNodeKey.nodeShift(canon), PackedNodeKey.nx(canon), PackedNodeKey.nz(canon));
+    }
+
+    static long resolveGroupRoot(long key, PrimitiveLongLongMap newUploadParentMap) {
+        long cur = key;
+        for (int hops = 0; hops < 8; hops++) {
+            long parent = newUploadParentMap.getOrDefault(cur, Long.MIN_VALUE);
+            if (parent == Long.MIN_VALUE || parent == PyramidResidencyCache.NO_PARENT) {
+                return cur;
+            }
+            cur = parent;
+        }
+        return cur;
     }
 }

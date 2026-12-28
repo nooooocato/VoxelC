@@ -68,17 +68,24 @@ final class CutSetUrgentSplitPlanner {
             int minNy = Math.floorDiv(camera.minSecY(), ext);
             int maxNy = Math.floorDiv(camera.maxSecY(), ext);
             boolean seedIncluded = false;
+            boolean deferDueToCoarseningSibling = false;
             for (int ny = maxNy; ny >= minNy; ny--) {
                 long sibTiered =
                         PackedNodeKey.withTier(
                                 PackedNodeKey.pack(shift, nx, nz, ny), ResidencyTier.SUPER);
-                if (retireSet.contains(sibTiered)
-                        || unhideSet.contains(sibTiered)
-                        || hideSet.contains(sibTiered)) {
+                if (retireSet.contains(sibTiered) || hideSet.contains(sibTiered)) {
                     continue;
                 }
                 PyramidResidencyCache.NodeEntry sib = cache.entry(sibTiered);
-                if (sib == null || sib.childCount != 0) {
+                if (sib == null) {
+                    continue;
+                }
+                boolean unhiding = unhideSet.contains(sibTiered);
+                if (unhiding && sib.childCount != 0) {
+                    deferDueToCoarseningSibling = true;
+                    continue;
+                }
+                if (sib.childCount != 0) {
                     continue;
                 }
                 boolean isSeed = sib.tieredKey == seed.tieredKey;
@@ -86,7 +93,9 @@ final class CutSetUrgentSplitPlanner {
                         isSeed
                                 || CutSetTreeQueries.hasAnyL0Overlap(
                                         sib.canonicalKey, mask, dataSource);
-                if (sib.state == PyramidResidencyCache.NodeResidencyState.ACTIVE || overlap) {
+                if (sib.state == PyramidResidencyCache.NodeResidencyState.ACTIVE
+                        || unhiding
+                        || overlap) {
                     colSlices.add(sib);
                     if (overlap) {
                         overlappingSlices.add(sib);
@@ -111,7 +120,7 @@ final class CutSetUrgentSplitPlanner {
             PrimitiveLongList colHiddenRetires = new PrimitiveLongList();
             List<CutSetMaskSolver.PlannedHandoffRetire> colHandoffRetires = new ArrayList<>();
             int[] colDerived = {0};
-            boolean allOk = remaining > 0;
+            boolean allOk = !deferDueToCoarseningSibling && remaining > 0;
             for (int s = 0, sn = colSlices.size(); allOk && s < sn; s++) {
                 PyramidResidencyCache.NodeEntry slice = colSlices.get(s);
                 int sliceBudget = remaining - colUploads.size();
@@ -198,7 +207,10 @@ final class CutSetUrgentSplitPlanner {
             plannedReparents.addAll(colReparents);
             for (int s = 0, sn = colSlices.size(); s < sn; s++) {
                 PyramidResidencyCache.NodeEntry slice = colSlices.get(s);
-                boolean wasActive = slice.state == PyramidResidencyCache.NodeResidencyState.ACTIVE;
+                boolean wasUnhiding = unhideSet.remove(slice.tieredKey);
+                boolean wasActive =
+                        wasUnhiding
+                                || slice.state == PyramidResidencyCache.NodeResidencyState.ACTIVE;
                 hideSet.add(slice.tieredKey);
                 plannedHides.add(
                         new CutSetMaskSolver.PlannedHide(
@@ -739,10 +751,16 @@ final class CutSetUrgentSplitPlanner {
             return true;
         }
         PyramidResidencyCache.NodeEntry existingSuper = cache.entry(sibTiered);
-        if (existingSuper == null
-                || existingSuper.childCount != 0
+        if (existingSuper == null) {
+            return true;
+        }
+        boolean unhiding = unhideSet.contains(sibTiered);
+        if (unhiding && existingSuper.childCount != 0) {
+            return false;
+        }
+        if (CutSetMaskSolver.hasNonRetiredChild(existingSuper, retireSet)
                 || (existingSuper.state != PyramidResidencyCache.NodeResidencyState.ACTIVE
-                        && !unhideSet.contains(sibTiered))) {
+                        && !unhiding)) {
             return true;
         }
         colHides.add(sibTiered);

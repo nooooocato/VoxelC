@@ -574,7 +574,7 @@ public final class CutSetMaskSolver {
             pacedBudget = Math.max(0, pacedBudget - (rootBudget - rootRem));
             hadPhase6RootUploads = addedRoots > 0;
             phase6Physical = Math.max(0, phase6Physical - addedRoots);
-            if (rootPending[0] && pacing != null && pacing.stagedUploader.isRootStageActive()) {
+            if (rootPending[0]) {
                 pendingWork[0] = true;
             }
         }
@@ -644,6 +644,8 @@ public final class CutSetMaskSolver {
                     retireSet,
                     rootPending,
                     pendingWork);
+        } else if (!directive.admissionPaused() && rootScanner != null) {
+            rootScanner.finishRootAdmissionPass(!rootPending[0] && missingFallbackRoots.isEmpty());
         }
 
         if (pacing != null) {
@@ -1172,6 +1174,7 @@ public final class CutSetMaskSolver {
         int warmStageCap =
                 StagedAtomicColumnUploader.warmStageUploadCap(solveDeadlineNanos, pacing);
         List<RefineColumnGroup> groups = null;
+        boolean skippedFullRefineScan = false;
         if (pacing != null
                 && pacing.stagedUploader.isRefineStageActive()
                 && warmStageCap < Integer.MAX_VALUE) {
@@ -1185,6 +1188,7 @@ public final class CutSetMaskSolver {
                             cache,
                             retireSet,
                             hideSet);
+            skippedFullRefineScan = groups != null && !groups.isEmpty();
         }
         if (groups == null || groups.isEmpty()) {
             List<RefineCandidate> candidates =
@@ -1280,6 +1284,12 @@ public final class CutSetMaskSolver {
                 remFine1m -= (uploads.size() - preGroupUploads);
             }
         }
+        if (skippedFullRefineScan
+                && (!pacing.stagedUploader.isRefineStageActive()
+                        || !stagedCommitUploads.isEmpty())) {
+            refinePending[0] = true;
+            counters[4] = 1;
+        }
         boolean sliceRemaining = pacing != null && pacing.hasRefineRemainingInCycle();
         if (refinePending[0] || (sliceRemaining && !pacing.isFastFlightActive())) {
             pendingWork[0] = true;
@@ -1343,39 +1353,6 @@ public final class CutSetMaskSolver {
             pendingWork[0] = true;
             return;
         }
-        int fastStageCap =
-                StagedAtomicColumnUploader.warmStageUploadCap(solveDeadlineNanos, pacing);
-        int fastStageRoom =
-                fastStageCap < Integer.MAX_VALUE
-                        ? Math.max(0, fastStageCap - uploads.size())
-                        : Integer.MAX_VALUE;
-        if (pacing != null
-                && !group.fine1mUpgrade()
-                && !group.members().isEmpty()
-                && group.members().get(0).node().nodeShift == 2
-                && fastStageRoom > 0
-                && fastStageCap < Integer.MAX_VALUE
-                && pacing.stagedUploader.tryFastStageL2RefineBatch(
-                        group,
-                        frameIndex,
-                        radii,
-                        mask,
-                        dataSource,
-                        cache,
-                        directive,
-                        fastStageCap,
-                        fastStageRoom,
-                        counters,
-                        uploads,
-                        plannedUploads,
-                        uploadedKeySet,
-                        hideSet,
-                        retireSet,
-                        stats,
-                        pendingWork,
-                        asyncLoadPending)) {
-            return;
-        }
         PrimitiveLongHashSet forcedSplitCols =
                 (!group.fine1mUpgrade()
                                 && !group.members().isEmpty()
@@ -1408,6 +1385,13 @@ public final class CutSetMaskSolver {
                                     && cand.desired().nearestDistMeters()
                                             > ringRadiusForLod(parent.lodLevel - 1, radii));
             if (zoomDriven && !directive.allowZoomBoost()) {
+                if (pacing != null
+                        && !group.fine1mUpgrade()
+                        && pacing.stagedUploader.isActiveRefineStage(
+                                horizontalColumnGroupKey(parent.canonicalKey, false))) {
+                    pacing.stagedUploader.abortAndRetireAll(retireSet, cache);
+                    pendingWork[0] = true;
+                }
                 return;
             }
             int beforeSlice = groupUploads.size();
@@ -1545,6 +1529,15 @@ public final class CutSetMaskSolver {
         }
         if (groupZoomSlots > 0
                 && counters[2] + groupZoomSlots > LodDesiredField.MAX_EXTRA_ZOOM_SLOTS) {
+            if (pacing != null
+                    && !group.fine1mUpgrade()
+                    && !group.members().isEmpty()
+                    && pacing.stagedUploader.isActiveRefineStage(
+                            horizontalColumnGroupKey(
+                                    group.members().get(0).node().canonicalKey, false))) {
+                pacing.stagedUploader.abortAndRetireAll(retireSet, cache);
+                pendingWork[0] = true;
+            }
             return;
         }
         int warmStageCap =

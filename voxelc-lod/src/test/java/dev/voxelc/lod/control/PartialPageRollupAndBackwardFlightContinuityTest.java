@@ -713,8 +713,11 @@ final class PartialPageRollupAndBackwardFlightContinuityTest {
         // frames).
         controller.setFrameSolveBudgetNanos(10_000_000L, false);
         NestedMonotoneResidencyController.StepResult last = null;
-        for (long f = 8; f <= 40; f++) {
+        for (long f = 8; f <= 200; f++) {
             last = controller.stepFrame(f, cam, mask, ds);
+            if (!last.hasPendingWork()) {
+                break;
+            }
         }
         long page2L4Tk =
                 PackedNodeKey.withTier(

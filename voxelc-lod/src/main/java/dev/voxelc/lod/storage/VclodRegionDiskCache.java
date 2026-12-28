@@ -1396,8 +1396,13 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     }
 
     public boolean hasDirtyLod1Page(int pageX, int pageZ) {
-        PyramidPageRecord page = activeScope.getPage(pageX, pageZ);
-        return page != null && page.isAnyDirty();
+        VclodRegionScopeState scope = activeScope;
+        PyramidPageRecord page = scope.getPage(pageX, pageZ);
+        return page != null
+                && page.isAnyDirty()
+                && (page.hasSyncEdit
+                        || page.isPageRollupPending()
+                        || !VclodPyramidPageFlusher.isWarmRewriteDeferred(scope, page));
     }
 
     /**

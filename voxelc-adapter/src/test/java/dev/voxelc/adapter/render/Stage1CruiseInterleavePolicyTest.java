@@ -808,4 +808,37 @@ final class Stage1CruiseInterleavePolicyTest {
         slowFps.updateAngularMotion(180.0f, t);
         assertFalse(slowFps.isSlowFrameStationaryDrain(false, 0.40, 0.0, 600));
     }
+
+    @Test
+    void stationaryIdleDetectWakesDrainAt180MsWithoutFiringOn10HzWarmCruise() {
+        Stage1CruiseInterleavePolicy policy = new Stage1CruiseInterleavePolicy();
+        long t = 1_000_000_000L;
+        double z = 0.0;
+        policy.updateHorizontalSpeed(0.0, z, t);
+        // Simulate 30 m/s 10 Hz cruise (3.0 m every 100 ms): must stay non-stationary across steps.
+        for (int i = 1; i <= 8; i++) {
+            t += 100_000_000L;
+            z += 3.0;
+            double spd = policy.updateHorizontalSpeed(0.0, z, t);
+            assertFalse(policy.isHorizontallyStationary(spd));
+            assertFalse(
+                    policy.shouldExpandSolverCeiling(false, false, spd),
+                    "30 m/s cruise must keep staged horizon upload cap active");
+        }
+        // 120 ms idle gap (jitter on 10 Hz flight): still NOT stationary.
+        double spd120 = policy.updateHorizontalSpeed(0.0, z, t + 120_000_000L);
+        assertFalse(policy.isHorizontallyStationary(spd120));
+        // 200 ms motionless (camera stopped): wakes stationary drain immediately despite 500 ms
+        // speed ring still reporting > 15 m/s!
+        double spd200 = policy.updateHorizontalSpeed(0.0, z, t + 200_000_000L);
+        assertTrue(spd200 > 10.0, "500 ms trailing window still reports >10 m/s at 200 ms");
+        assertTrue(
+                policy.isHorizontallyStationary(spd200),
+                "180 ms motionless idle must wake stationary drain ~400 ms early");
+        assertTrue(
+                policy.isSlowFrameStationaryDrain(false, 0.40, spd200, 600),
+                "Heavy stationary dirty backlog must latch immediately at 200 ms stop");
+        assertTrue(policy.shouldExpandSolverCeiling(false, true, 15.0));
+        assertTrue(policy.shouldExpandSolverCeiling(false, false, 45.0));
+    }
 }

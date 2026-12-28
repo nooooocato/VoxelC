@@ -50,7 +50,9 @@ final class CutSetUrgentSplitPlanner {
         PrimitiveLongHashSet processedCols = new PrimitiveLongHashSet(8);
         for (int idx = 0, n = urgentSplitNodes.size(); idx < n; idx++) {
             PyramidResidencyCache.NodeEntry seed = urgentSplitNodes.get(idx);
-            if (retireSet.contains(seed.tieredKey) || unhideSet.contains(seed.tieredKey)) {
+            if (retireSet.contains(seed.tieredKey)
+                    || unhideSet.contains(seed.tieredKey)
+                    || hideSet.contains(seed.tieredKey)) {
                 continue;
             }
             int shift = seed.nodeShift;
@@ -70,7 +72,9 @@ final class CutSetUrgentSplitPlanner {
                 long sibTiered =
                         PackedNodeKey.withTier(
                                 PackedNodeKey.pack(shift, nx, nz, ny), ResidencyTier.SUPER);
-                if (retireSet.contains(sibTiered) || unhideSet.contains(sibTiered)) {
+                if (retireSet.contains(sibTiered)
+                        || unhideSet.contains(sibTiered)
+                        || hideSet.contains(sibTiered)) {
                     continue;
                 }
                 PyramidResidencyCache.NodeEntry sib = cache.entry(sibTiered);
@@ -413,48 +417,32 @@ final class CutSetUrgentSplitPlanner {
                                         new CutSetMaskSolver.PlannedReparent(
                                                 childTiered, parent.tieredKey));
                             }
-                        } else if (forceSplit) {
-                            PyramidResidencyCache.NodeEntry existingSuper =
-                                    cache.entry(childTiered);
-                            if (existingSuper != null
-                                    && existingSuper.state
-                                            == PyramidResidencyCache.NodeResidencyState.ACTIVE
-                                    && existingSuper.childCount == 0) {
-                                colHides.add(childTiered);
-                                boolean ok =
-                                        CutSetFallbackHandoffPlanner
-                                                .collectRecursiveSplitForBootstrap(
-                                                        childTiered,
-                                                        childCanonical,
-                                                        childShift,
-                                                        existingSuper.lodLevel,
-                                                        frameIndex,
-                                                        camera,
-                                                        radii,
-                                                        cache,
-                                                        mask,
-                                                        dataSource,
-                                                        colBudget,
-                                                        false,
-                                                        true,
-                                                        colUploads,
-                                                        colPlanned,
-                                                        colHides,
-                                                        colReparents,
-                                                        colFallbackRetires,
-                                                        colHandoffRetires,
-                                                        uploadedKeySet,
-                                                        retireSet,
-                                                        colDerived,
-                                                        null,
-                                                        null,
-                                                        null,
-                                                        subForcedSplitCols);
-                                if (!ok || colUploads.size() > colBudget) {
-                                    colComplete = false;
-                                    break;
-                                }
-                            }
+                        } else if (forceSplit
+                                && !splitExistingSuperSiblingIfNeeded(
+                                        childTiered,
+                                        childCanonical,
+                                        childShift,
+                                        frameIndex,
+                                        camera,
+                                        radii,
+                                        cache,
+                                        mask,
+                                        dataSource,
+                                        colBudget,
+                                        colUploads,
+                                        colPlanned,
+                                        colHides,
+                                        colReparents,
+                                        colFallbackRetires,
+                                        colHandoffRetires,
+                                        uploadedKeySet,
+                                        hideSet,
+                                        unhideSet,
+                                        retireSet,
+                                        colDerived,
+                                        subForcedSplitCols)) {
+                            colComplete = false;
+                            break;
                         }
                         continue;
                     }
@@ -619,6 +607,54 @@ final class CutSetUrgentSplitPlanner {
                     }
                 }
 
+                if (colComplete
+                        && childShift > 0
+                        && subForcedSplitCols != null
+                        && subForcedSplitCols.contains(
+                                PackedNodeKey.columnKey(
+                                        childShift,
+                                        Math.floorDiv(sx, step),
+                                        Math.floorDiv(sz, step)))) {
+                    int childNx = Math.floorDiv(sx, step);
+                    int childNz = Math.floorDiv(sz, step);
+                    int minNy = Math.floorDiv(camera.minSecY(), step);
+                    int maxNy = Math.floorDiv(camera.maxSecY(), step);
+                    for (int ny = maxNy; ny >= minNy; ny--) {
+                        int sibSy = ny * step;
+                        if (sibSy >= y0 && sibSy < y0 + ext) {
+                            continue;
+                        }
+                        long sibCanon = PackedNodeKey.pack(childShift, childNx, childNz, ny);
+                        long sibTiered = PackedNodeKey.withTier(sibCanon, ResidencyTier.SUPER);
+                        if (!splitExistingSuperSiblingIfNeeded(
+                                sibTiered,
+                                sibCanon,
+                                childShift,
+                                frameIndex,
+                                camera,
+                                radii,
+                                cache,
+                                mask,
+                                dataSource,
+                                colBudget,
+                                colUploads,
+                                colPlanned,
+                                colHides,
+                                colReparents,
+                                colFallbackRetires,
+                                colHandoffRetires,
+                                uploadedKeySet,
+                                hideSet,
+                                unhideSet,
+                                retireSet,
+                                colDerived,
+                                subForcedSplitCols)) {
+                            colComplete = false;
+                            break;
+                        }
+                    }
+                }
+
                 if (!colComplete) {
                     anyIncomplete = true;
                     if (!allowPartialColumns) {
@@ -658,11 +694,87 @@ final class CutSetUrgentSplitPlanner {
         plannedUploads.addAll(localPlanned);
         plannedReparents.addAll(localReparents);
         for (long hk : localHides) {
+            if (hideSet.contains(hk)) {
+                continue;
+            }
+            boolean wasUnhiding = unhideSet.remove(hk);
+            PyramidResidencyCache.NodeEntry existing = cache.entry(hk);
+            boolean wasActive =
+                    wasUnhiding
+                            || (existing != null
+                                    && existing.state
+                                            == PyramidResidencyCache.NodeResidencyState.ACTIVE);
             hideSet.add(hk);
-            plannedHides.add(new CutSetMaskSolver.PlannedHide(hk, false, true, false, true, true));
+            plannedHides.add(
+                    new CutSetMaskSolver.PlannedHide(hk, false, true, wasActive, true, true));
         }
         stats[1] += totalLocalDerived;
         return localUploads.size();
+    }
+
+    private static boolean splitExistingSuperSiblingIfNeeded(
+            long sibTiered,
+            long sibCanonical,
+            int childShift,
+            long frameIndex,
+            LodDesiredField.CameraFieldInput camera,
+            LodDesiredField.BaselineRingRadii radii,
+            PyramidResidencyCache cache,
+            ColumnEmptyMaskView mask,
+            PyramidDataSource dataSource,
+            int colBudget,
+            List<UploadTicket> colUploads,
+            List<CutSetMaskSolver.PlannedUpload> colPlanned,
+            List<Long> colHides,
+            List<CutSetMaskSolver.PlannedReparent> colReparents,
+            PrimitiveLongList colFallbackRetires,
+            List<CutSetMaskSolver.PlannedHandoffRetire> colHandoffRetires,
+            PrimitiveLongHashSet uploadedKeySet,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
+            PrimitiveLongHashSet retireSet,
+            int[] colDerived,
+            PrimitiveLongHashSet subForcedSplitCols) {
+        if (retireSet.contains(sibTiered) || hideSet.contains(sibTiered)) {
+            return true;
+        }
+        PyramidResidencyCache.NodeEntry existingSuper = cache.entry(sibTiered);
+        if (existingSuper == null
+                || existingSuper.childCount != 0
+                || (existingSuper.state != PyramidResidencyCache.NodeResidencyState.ACTIVE
+                        && !unhideSet.contains(sibTiered))) {
+            return true;
+        }
+        colHides.add(sibTiered);
+        boolean ok =
+                CutSetFallbackHandoffPlanner.collectRecursiveSplitForBootstrap(
+                        sibTiered,
+                        sibCanonical,
+                        childShift,
+                        existingSuper.lodLevel,
+                        frameIndex,
+                        camera,
+                        radii,
+                        cache,
+                        mask,
+                        dataSource,
+                        colBudget,
+                        false,
+                        true,
+                        colUploads,
+                        colPlanned,
+                        colHides,
+                        colReparents,
+                        colFallbackRetires,
+                        colHandoffRetires,
+                        uploadedKeySet,
+                        retireSet,
+                        colDerived,
+                        null,
+                        null,
+                        null,
+                        subForcedSplitCols);
+        return ok && colUploads.size() <= colBudget;
     }
 
     static boolean isCoveredByActiveSuperAncestorOrSplitL2(

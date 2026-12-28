@@ -19,9 +19,7 @@ final class CutSetColumnAtomicityPlanner {
     private CutSetColumnAtomicityPlanner() {}
 
     /**
-     * Admits in-horizon root candidates column-atomically per horizontal {@code (rootShift, nx,
-     * nz)} group so bounded Phase-6 upload caps and warm-frame deadlines never commit partial
-     * vertical {@code ny} slices of a root column.
+     * Admits in-horizon root candidates column-atomically per horizontal {@code (nx, nz)} group.
      */
     static int admitNewInHorizonRootsAtomic(
             List<RootHorizonGridScanner.RootCandidate> candidates,
@@ -104,7 +102,11 @@ final class CutSetColumnAtomicityPlanner {
             List<CutSetMaskSolver.PlannedHide> plannedHides,
             PrimitiveLongHashSet retireSet,
             int[] stats) {
+        StagedAtomicColumnUploader stagedUploader = pacing != null ? pacing.stagedUploader : null;
         if (candidates.isEmpty()) {
+            if (stagedUploader != null && stagedUploader.isRootStageActive()) {
+                stagedUploader.abortAndRetireAll(retireSet, cache);
+            }
             return budget;
         }
         List<RootHorizonGridScanner.RootCandidate> ordered =
@@ -119,7 +121,6 @@ final class CutSetColumnAtomicityPlanner {
                                                 rootShift,
                                                 PackedNodeKey.nx(c.canonicalKey()),
                                                 PackedNodeKey.nz(c.canonicalKey())));
-        StagedAtomicColumnUploader stagedUploader = pacing != null ? pacing.stagedUploader : null;
         int warmStageCap =
                 StagedAtomicColumnUploader.warmStageUploadCap(solveDeadlineNanos, pacing);
         if (stagedUploader != null && stagedUploader.isRootStageActive()) {
@@ -170,6 +171,11 @@ final class CutSetColumnAtomicityPlanner {
             }
             colsProbed++;
             List<RootHorizonGridScanner.RootCandidate> colCands = colGroups.get(g);
+            long colKey =
+                    PackedNodeKey.columnKey(
+                            rootShift,
+                            PackedNodeKey.nx(colCands.get(0).canonicalKey()),
+                            PackedNodeKey.nz(colCands.get(0).canonicalKey()));
             if (rootShift > 0
                     && hasQuarantinedRootSibling(
                             colCands.get(0).canonicalKey(),
@@ -215,6 +221,11 @@ final class CutSetColumnAtomicityPlanner {
             }
 
             if (pureSkeleton || canAllDirectCoarse) {
+                if (stagedUploader != null && stagedUploader.isActiveRootStage(colKey)) {
+                    stagedUploader.abortAndRetireAll(retireSet, cache);
+                    rootPending[0] = true;
+                    continue;
+                }
                 boolean allowFirstWholeColumn = admittedCols == 0 && remaining > 0;
                 if (colSize > remPhysical
                         || colSize > warmFrameRoom
@@ -296,6 +307,11 @@ final class CutSetColumnAtomicityPlanner {
                     && colSize <= remPhysical
                     && colSize <= warmFrameRoom
                     && (colSize <= remaining || (admittedCols == 0 && remaining > 0))) {
+                if (stagedUploader != null && stagedUploader.isActiveRootStage(colKey)) {
+                    stagedUploader.abortAndRetireAll(retireSet, cache);
+                    rootPending[0] = true;
+                    continue;
+                }
                 commitWholeColumnActiveRoot(
                         colCands,
                         rootShift,
@@ -444,11 +460,7 @@ final class CutSetColumnAtomicityPlanner {
         return false;
     }
 
-    /**
-     * Pulls every remaining {@code ACTIVE} vertical {@code ny} sibling in {@code seed}'s horizontal
-     * {@code (nodeShift, nx, nz)} column into {@code candidates} so rolling cursors, warm-frame
-     * scan deadlines, or per-slice {@code delta}/zoom differences never refine a partial column.
-     */
+    /** Pulls every remaining {@code ACTIVE} vertical {@code ny} sibling into {@code candidates}. */
     static void completeSiblingNyRefine(
             PyramidResidencyCache.NodeEntry seed,
             boolean seedZoomBoosted,
@@ -506,10 +518,7 @@ final class CutSetColumnAtomicityPlanner {
     }
 
     /**
-     * Completes all {@code DORMANT_HIDDEN} vertical {@code ny} siblings in {@code seed}'s
-     * horizontal {@code (nodeShift, nx, nz)} column for lockstep coarsening. Returns {@code true}
-     * to block the entire column if ANY refined sibling cannot coarsen cleanly on this frame (L0
-     * overlap, unrolled dirty super coverage, or still desired fine).
+     * Completes all {@code DORMANT_HIDDEN} vertical {@code ny} siblings for lockstep coarsening.
      */
     static boolean completeSiblingNyCoarsen(
             PyramidResidencyCache.NodeEntry seed,
@@ -639,11 +648,7 @@ final class CutSetColumnAtomicityPlanner {
                 sib, desiredScratch.nearestDistMeters, descScratch.size(), true, true);
     }
 
-    /**
-     * Returns {@code true} iff {@code parent}'s column has another {@code DORMANT_HIDDEN} vertical
-     * {@code ny} sibling holding active/refined macro descendants, preventing isolated single-slice
-     * coarsening during vacated-L0 handling.
-     */
+    /** Returns {@code true} iff {@code parent}'s column has another refined {@code ny} sibling. */
     static boolean hasRefinedSiblingInColumn(
             PyramidResidencyCache.NodeEntry parent,
             LodDesiredField.CameraFieldInput camera,
@@ -661,11 +666,7 @@ final class CutSetColumnAtomicityPlanner {
                 unhideSet);
     }
 
-    /**
-     * Verifies that every non-retired, non-unhidden {@code DORMANT_HIDDEN} refined {@code ny} slice
-     * in {@code group}'s super-node column is present in {@code group.members()} before committing
-     * {@code 0 B} coarsening.
-     */
+    /** Verifies every refined {@code DORMANT_HIDDEN} {@code ny} slice is present before coarsen. */
     static boolean isCoarsenColumnGroupComplete(
             CutSetMaskSolver.CoarsenColumnGroup group,
             LodDesiredField.CameraFieldInput camera,
@@ -726,11 +727,7 @@ final class CutSetColumnAtomicityPlanner {
         return false;
     }
 
-    /**
-     * Verifies that no vertical {@code ny} sibling in {@code group}'s super-node column will remain
-     * {@code ACTIVE} (resident, unhiding, just-uploaded, quarantined, or unadmitted at {@code
-     * rootShift}) at {@code shift} if {@code group} refines on this frame.
-     */
+    /** Verifies no vertical {@code ny} sibling stays {@code ACTIVE} if {@code group} refines. */
     static boolean isRefineColumnGroupComplete(
             CutSetMaskSolver.RefineColumnGroup group,
             LodDesiredField.CameraFieldInput camera,

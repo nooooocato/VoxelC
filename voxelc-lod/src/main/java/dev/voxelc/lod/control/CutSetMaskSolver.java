@@ -1169,24 +1169,15 @@ public final class CutSetMaskSolver {
                 pacing != null
                         ? pacing.warmFine1mUploadCap(solveDeadlineNanos, camera.zoomActive())
                         : Integer.MAX_VALUE;
-        List<RefineCandidate> candidates =
-                CutSetTreeQueries.collectRefineCandidates(
-                        cache,
-                        camera,
-                        radii,
-                        dataSource,
-                        readableVer,
-                        pacing,
-                        solveDeadlineNanos,
-                        remFine1m,
-                        retireSet,
-                        hideSet);
-        List<RefineColumnGroup> groups =
-                CutSetTreeQueries.groupRefineCandidatesByColumn(candidates);
-        if (pacing != null) {
+        int warmStageCap =
+                StagedAtomicColumnUploader.warmStageUploadCap(solveDeadlineNanos, pacing);
+        List<RefineColumnGroup> groups = null;
+        if (pacing != null
+                && pacing.stagedUploader.isRefineStageActive()
+                && warmStageCap < Integer.MAX_VALUE) {
             groups =
                     pacing.stagedUploader.prioritizeOrInjectActiveRefineStage(
-                            groups,
+                            List.of(),
                             camera,
                             radii,
                             dataSource,
@@ -1194,6 +1185,33 @@ public final class CutSetMaskSolver {
                             cache,
                             retireSet,
                             hideSet);
+        }
+        if (groups == null || groups.isEmpty()) {
+            List<RefineCandidate> candidates =
+                    CutSetTreeQueries.collectRefineCandidates(
+                            cache,
+                            camera,
+                            radii,
+                            dataSource,
+                            readableVer,
+                            pacing,
+                            solveDeadlineNanos,
+                            remFine1m,
+                            retireSet,
+                            hideSet);
+            groups = CutSetTreeQueries.groupRefineCandidatesByColumn(candidates);
+            if (pacing != null) {
+                groups =
+                        pacing.stagedUploader.prioritizeOrInjectActiveRefineStage(
+                                groups,
+                                camera,
+                                radii,
+                                dataSource,
+                                readableVer,
+                                cache,
+                                retireSet,
+                                hideSet);
+            }
         }
         int[] counters = {budget, physicalBudget, currentZoomExtra, 0, 0};
         boolean[] refinePending = {false};
@@ -1205,8 +1223,6 @@ public final class CutSetMaskSolver {
                         ? pacing.effectiveRefineCommitBudgetNanos(solveDeadlineNanos, fastFlight)
                         : 0L;
         long commitStartNs = commitBudgetNs != 0L ? System.nanoTime() : 0L;
-        int warmStageCap =
-                StagedAtomicColumnUploader.warmStageUploadCap(solveDeadlineNanos, pacing);
         for (RefineColumnGroup group : groups) {
             if (counters[0] <= 0
                     || (warmStageCap < Integer.MAX_VALUE && uploads.size() >= warmStageCap)) {
@@ -1325,6 +1341,39 @@ public final class CutSetMaskSolver {
                 hideSet,
                 unhideSet)) {
             pendingWork[0] = true;
+            return;
+        }
+        int fastStageCap =
+                StagedAtomicColumnUploader.warmStageUploadCap(solveDeadlineNanos, pacing);
+        int fastStageRoom =
+                fastStageCap < Integer.MAX_VALUE
+                        ? Math.max(0, fastStageCap - uploads.size())
+                        : Integer.MAX_VALUE;
+        if (pacing != null
+                && !group.fine1mUpgrade()
+                && !group.members().isEmpty()
+                && group.members().get(0).node().nodeShift == 2
+                && fastStageRoom > 0
+                && fastStageCap < Integer.MAX_VALUE
+                && pacing.stagedUploader.tryFastStageL2RefineBatch(
+                        group,
+                        frameIndex,
+                        radii,
+                        mask,
+                        dataSource,
+                        cache,
+                        directive,
+                        fastStageCap,
+                        fastStageRoom,
+                        counters,
+                        uploads,
+                        plannedUploads,
+                        uploadedKeySet,
+                        hideSet,
+                        retireSet,
+                        stats,
+                        pendingWork,
+                        asyncLoadPending)) {
             return;
         }
         PrimitiveLongHashSet forcedSplitCols =

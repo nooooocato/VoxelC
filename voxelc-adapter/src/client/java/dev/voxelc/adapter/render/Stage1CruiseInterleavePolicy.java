@@ -102,6 +102,8 @@ final class Stage1CruiseInterleavePolicy {
     private static final double SLOW_FRAME_DT_SEC_THRESHOLD = 0.018;
     static final int STATIONARY_HEAVY_DIRTY_BACKLOG_THRESHOLD = 512;
     private static final double STATIONARY_HORIZ_SPEED_EPS = 0.5;
+    private static final double HORIZ_MOVE_STEP_SQ_EPS = 0.05 * 0.05;
+    static final long STATIONARY_IDLE_DETECT_NANOS = 180_000_000L;
     private static final long WORLD_JOIN_ARM_TIMEOUT_NANOS = 4_000_000_000L;
     static final int MAX_BOOTSTRAP_VIEW_CENTER_ANCHOR_FRAMES = 60;
     private static final int BOOTSTRAP_ANCHOR_MIN_CHEB_CHUNKS = 8;
@@ -166,6 +168,7 @@ final class Stage1CruiseInterleavePolicy {
     private long angularMoveUntilNanos = Long.MIN_VALUE;
     private double smoothedFrameDtSec = 1.0 / 60.0;
     private boolean stationaryHeavyDrainLatched;
+    private long lastHorizMoveNanos = Long.MIN_VALUE;
     private long lastSpeedSampleNanos = Long.MIN_VALUE;
     private double cachedHorizSpeedMps;
     private int consecutiveFastSpeedBuckets;
@@ -195,6 +198,7 @@ final class Stage1CruiseInterleavePolicy {
         hasPrevCamFwd = false;
         smoothedFrameDtSec = 1.0 / 60.0;
         stationaryHeavyDrainLatched = false;
+        lastHorizMoveNanos = Long.MIN_VALUE;
         lastSpeedSampleNanos = Long.MIN_VALUE;
         cachedHorizSpeedMps = 0.0;
         consecutiveFastSpeedBuckets = 0;
@@ -391,7 +395,7 @@ final class Stage1CruiseInterleavePolicy {
                 && lastSpeedSampleNanos < angularMoveUntilNanos;
     }
 
-    /** Tracks smoothed frame interval so stationary burst catch-up engages only below 40 FPS. */
+    /** Tracks smoothed frame interval so stationary burst catch-up engages below ~55.5 FPS. */
     void updateFrameDtSec(double dtSec) {
         if (Double.isFinite(dtSec) && dtSec > 0.0) {
             smoothedFrameDtSec = smoothedFrameDtSec * 0.8 + Math.clamp(dtSec, 0.001, 0.25) * 0.2;
@@ -403,9 +407,37 @@ final class Stage1CruiseInterleavePolicy {
     }
 
     /**
-     * Returns {@code true} when sustained slow frame pacing ({@code <= 40 FPS}) needs expanded
-     * stationary dirty-drain budgets to preserve wall-clock settle convergence without inflating
-     * high-FPS cruise {@code p99}.
+     * Returns {@code true} when horizontal movement has ceased: either the 500 ms windowed speed is
+     * below {@link #STATIONARY_HORIZ_SPEED_EPS} or no XZ step {@code >= 0.05 m} occurred for at
+     * least {@link #STATIONARY_IDLE_DETECT_NANOS} ({@code 180 ms}, safely above 10 Hz cruise pose
+     * intervals).
+     */
+    boolean isHorizontallyStationary(double horizSpeedMps) {
+        if (horizSpeedMps < STATIONARY_HORIZ_SPEED_EPS) {
+            return true;
+        }
+        return lastHorizMoveNanos != Long.MIN_VALUE
+                && lastSpeedSampleNanos != Long.MIN_VALUE
+                && (lastSpeedSampleNanos - lastHorizMoveNanos) >= STATIONARY_IDLE_DETECT_NANOS;
+    }
+
+    /**
+     * Expands the horizon solver's per-frame upload ceiling ONLY for bootstrap, teleport grace, or
+     * fast flight ({@code >= 38 m/s} / 12 s hold) so L0 surface storms never disable staged column
+     * uploads during calm cruise.
+     */
+    boolean shouldExpandSolverCeiling(
+            boolean initialBootstrap, boolean inTeleportGrace, double horizSpeedMps) {
+        return initialBootstrap
+                || inTeleportGrace
+                || horizSpeedMps >= FAST_BYPASS_SPEED_MPS
+                || isFastFlightHoldActive();
+    }
+
+    /**
+     * Returns {@code true} when sustained slow frame pacing ({@code <= ~55.5 FPS}, {@code >= 18 ms}
+     * EMA) or a latched heavy stationary backlog needs expanded dirty-drain budgets to preserve
+     * wall-clock settle convergence without inflating high-FPS cruise {@code p99}.
      */
     boolean isSlowFrameStationaryDrain(
             boolean streamingFrozen, double maxArenaUtil, double horizSpeedMps, int l0DirtyCount) {
@@ -418,7 +450,7 @@ final class Stage1CruiseInterleavePolicy {
                         && !slowVertActive
                         && !isAngularMoveActive()
                         && maxArenaUtil < VmaRegionArena.PRESSURE_LOW_WATER
-                        && horizSpeedMps < STATIONARY_HORIZ_SPEED_EPS
+                        && isHorizontallyStationary(horizSpeedMps)
                         && l0DirtyCount > 0;
         if (!stationaryEligible) {
             stationaryHeavyDrainLatched = false;
@@ -457,7 +489,7 @@ final class Stage1CruiseInterleavePolicy {
     /** Computes camera angular speed (deg/s) from successive unit forward vectors. */
     float computeAngularVelocityDegPerSec(float fx, float fy, float fz, double dtSec) {
         float lenSq = fx * fx + fy * fy + fz * fz;
-        if (!(lenSq > 1e-8f)) {
+        if (!Float.isFinite(lenSq) || lenSq <= 1e-8f) {
             return 0.0f;
         }
         float inv = (float) (1.0 / Math.sqrt(lenSq));
@@ -509,6 +541,9 @@ final class Stage1CruiseInterleavePolicy {
             consecutiveFastSpeedBuckets = 0;
             seedRing(camX, camZ, nowNanos);
             return 0.0;
+        }
+        if (stepDistSq >= HORIZ_MOVE_STEP_SQ_EPS) {
+            lastHorizMoveNanos = nowNanos;
         }
         double instantStepThresholdSq =
                 (sampleCount >= SPEED_RING_SLOTS && cachedHorizSpeedMps < FAST_BYPASS_SPEED_MPS)
@@ -696,7 +731,7 @@ final class Stage1CruiseInterleavePolicy {
                 (lastHorizonStepPendingWork || terrainPendingCount > 0)
                         && !(terrainPendingCount > 0 ? slowVertActive : verticalMoveActive)
                         && !isAngularMoveActive()
-                        && speedBlocksPerSec < STATIONARY_HORIZ_SPEED_EPS;
+                        && isHorizontallyStationary(speedBlocksPerSec);
         double effectiveSpeed =
                 (cooldownActive || stationaryPendingWork)
                         ? Math.max(speedBlocksPerSec, FAST_BYPASS_SPEED_MPS)
@@ -834,6 +869,7 @@ final class Stage1CruiseInterleavePolicy {
         slowVerticalMoveUntilNanos = Long.MIN_VALUE;
         angularMoveUntilNanos = Long.MIN_VALUE;
         stationaryHeavyDrainLatched = false;
+        lastHorizMoveNanos = nowNanos;
         lastSpeedSampleNanos = nowNanos;
         cachedHorizSpeedMps = 0.0;
     }

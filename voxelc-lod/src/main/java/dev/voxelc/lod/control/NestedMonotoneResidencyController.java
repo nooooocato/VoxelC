@@ -1,5 +1,6 @@
 package dev.voxelc.lod.control;
 
+import dev.voxelc.schema.layout.PackedNodeKey;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -547,6 +548,19 @@ public final class NestedMonotoneResidencyController {
             }
         }
 
+        // Atomic column rollback for staged multi-ny flips: if ANY vertical sibling root in the
+        // staged column failed (even a fresh upload on another ny slice), fail ALL sibling roots
+        // in that horizontal column before committing staged or fresh uploads so CPU/GPU stay in
+        // lockstep and never mix LODs.
+        if (!stagedCommits.isEmpty() && !failedGroups.isEmpty()) {
+            propagateStagedColumnFailures(
+                    stagedCommits,
+                    plannedUploads,
+                    newUploadParentMap,
+                    failedGroups,
+                    capacityFailedGroups);
+        }
+
         // 2. Commit all SUCCEEDED groups (skipping EMPTY_GEOMETRY / EMPTY_SHED leaves -> 0 ghost
         // entries).
         PrimitiveLongHashSet succeededUploadKeys =
@@ -762,7 +776,7 @@ public final class NestedMonotoneResidencyController {
                     rollbackRetires.add(pu.ticket().tieredNodeKey());
                 }
             }
-            pacingState.stagedUploader.abortAndCollectRetires(rollbackRetires);
+            pacingState.stagedUploader.abortAndCollectRetires(rollbackRetires, cache);
         }
         if (anyStagedCommitFailed) {
             for (int i = 0, n = stagedCommits.size(); i < n; i++) {
@@ -772,8 +786,70 @@ public final class NestedMonotoneResidencyController {
                     rollbackRetires.add(pu.ticket().tieredNodeKey());
                 }
             }
-            pacingState.stagedUploader.abortAndCollectRetires(rollbackRetires);
+            pacingState.stagedUploader.abortAndCollectRetires(rollbackRetires, cache);
         }
+    }
+
+    private static void propagateStagedColumnFailures(
+            List<CutSetMaskSolver.PlannedUpload> stagedCommits,
+            List<CutSetMaskSolver.PlannedUpload> plannedUploads,
+            PrimitiveLongLongMap newUploadParentMap,
+            PrimitiveLongHashSet failedGroups,
+            PrimitiveLongHashSet capacityFailedGroups) {
+        PrimitiveLongHashSet stagedCols = new PrimitiveLongHashSet(4);
+        for (int i = 0, n = stagedCommits.size(); i < n; i++) {
+            long gRoot =
+                    resolveGroupRoot(
+                            stagedCommits.get(i).ticket().tieredNodeKey(), newUploadParentMap);
+            stagedCols.add(horizontalGroupColumnKey(gRoot));
+        }
+        boolean anyColFailed = false;
+        boolean anyCapFailed = false;
+        for (int i = 0, n = plannedUploads.size(); i < n; i++) {
+            CutSetMaskSolver.PlannedUpload pu = plannedUploads.get(i);
+            if (pu.preUploadOnly() || pu.ticket().replacesExistingSlot()) {
+                continue;
+            }
+            long gRoot = resolveGroupRoot(pu.ticket().tieredNodeKey(), newUploadParentMap);
+            if (failedGroups.contains(gRoot)
+                    && stagedCols.contains(horizontalGroupColumnKey(gRoot))) {
+                anyColFailed = true;
+                if (capacityFailedGroups.contains(gRoot)) {
+                    anyCapFailed = true;
+                }
+            }
+        }
+        if (!anyColFailed) {
+            return;
+        }
+        for (int i = 0, n = stagedCommits.size(); i < n; i++) {
+            long gRoot =
+                    resolveGroupRoot(
+                            stagedCommits.get(i).ticket().tieredNodeKey(), newUploadParentMap);
+            failedGroups.add(gRoot);
+            if (anyCapFailed) {
+                capacityFailedGroups.add(gRoot);
+            }
+        }
+        for (int i = 0, n = plannedUploads.size(); i < n; i++) {
+            CutSetMaskSolver.PlannedUpload pu = plannedUploads.get(i);
+            if (pu.preUploadOnly() || pu.ticket().replacesExistingSlot()) {
+                continue;
+            }
+            long gRoot = resolveGroupRoot(pu.ticket().tieredNodeKey(), newUploadParentMap);
+            if (stagedCols.contains(horizontalGroupColumnKey(gRoot))) {
+                failedGroups.add(gRoot);
+                if (anyCapFailed) {
+                    capacityFailedGroups.add(gRoot);
+                }
+            }
+        }
+    }
+
+    private static long horizontalGroupColumnKey(long tieredRootKey) {
+        long canon = PackedNodeKey.stripTier(tieredRootKey);
+        return PackedNodeKey.columnKey(
+                PackedNodeKey.nodeShift(canon), PackedNodeKey.nx(canon), PackedNodeKey.nz(canon));
     }
 
     private static long resolveGroupRoot(long key, PrimitiveLongLongMap newUploadParentMap) {
@@ -823,7 +899,7 @@ public final class NestedMonotoneResidencyController {
             rollbackRetires.add(pu.ticket().tieredNodeKey());
         }
         if (pacingState.stagedUploader.hasActiveStage() || !plan.stagedCommitUploads().isEmpty()) {
-            pacingState.stagedUploader.abortAndCollectRetires(rollbackRetires);
+            pacingState.stagedUploader.abortAndCollectRetires(rollbackRetires, cache);
         }
         for (CutSetMaskSolver.PlannedUpload pu : plan.plannedUploads()) {
             if (!pu.ticket().replacesExistingSlot()) {

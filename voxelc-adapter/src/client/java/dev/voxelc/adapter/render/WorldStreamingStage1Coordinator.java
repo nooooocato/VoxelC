@@ -564,7 +564,9 @@ public final class WorldStreamingStage1Coordinator {
                 horizonPoolUtil,
                 dirtyCount,
                 pressureEvictedCount,
-                gpuSession.isHorizonSettling() || terrainCoordinator.queuedCodecTaskCount() > 0);
+                gpuSession.isHorizonSettling()
+                        || terrainCoordinator.queuedCodecTaskCount() > 0
+                        || streamDriver.inFlightArchiveCount() > 0);
     }
 
     static boolean isHorizonNearPending(
@@ -1170,7 +1172,9 @@ public final class WorldStreamingStage1Coordinator {
                                 : RetainedLod0HandoffTracker.CALM_CRUISE_SWAP_CANDIDATES_PER_FRAME;
                 retainedLod0Tracker.setMaxSwapCandidatesPerFrame(swapCap);
                 activeCruiseSolverPhase = solverPhase;
-                activeSolverExpandedCeiling = inTeleportGrace || coldFastBacklog;
+                activeSolverExpandedCeiling =
+                        cruiseInterleavePolicy.shouldExpandSolverCeiling(
+                                initialBootstrap, inTeleportGrace, horizSpeedMps);
                 activeSolverHostSpeedMps = horizSpeedMps;
                 NestedMonotoneResidencyController.StepResult step;
                 try {

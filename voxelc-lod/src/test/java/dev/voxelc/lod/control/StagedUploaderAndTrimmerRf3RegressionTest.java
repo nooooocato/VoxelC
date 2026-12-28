@@ -11,7 +11,9 @@ import dev.voxelc.schema.layout.QuadData;
 import dev.voxelc.schema.layout.QuadDirection;
 import dev.voxelc.schema.layout.ResidencyTier;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -422,5 +424,382 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
                 hideSet.contains(l2LowTiered),
                 "Resident ACTIVE sibling L2(ny=0) MUST be hidden and split in lockstep with"
                         + " PARTIAL L2(ny=1) so mixedLodCols stays 0");
+    }
+
+    @Test
+    void multiNyStagedCommitPartialFailureRollsBackWholeColumnWithoutDesync() {
+        PyramidDataSource ds = fullColumnDataSource();
+        ColumnEmptyMaskTable mask = new ColumnEmptyMaskTable();
+        InMemoryHorizonArenaOracle backing = newArena();
+        Set<Long> arenaResident = new HashSet<>();
+        boolean[] injectMissingLru = {false};
+        HorizonArenaPort faultPort =
+                new HorizonArenaPort() {
+                    @Override
+                    public ApplyResult applyDelta(CutSetDelta delta) {
+                        for (long rk : delta.retireKeys()) {
+                            arenaResident.remove(rk);
+                        }
+                        if (injectMissingLru[0] && !delta.uploads().isEmpty()) {
+                            // Fail the LAST fresh upload (belonging to a different ny parent than
+                            // already-staged ny=0 children) with transient OUTCOME_MISSING_LRU.
+                            int n = delta.uploads().size();
+                            byte[] outcomes = new byte[n];
+                            List<UploadTicket> okUploads = new ArrayList<>(n - 1);
+                            for (int i = 0; i < n; i++) {
+                                if (i == n - 1) {
+                                    outcomes[i] = ApplyResult.OUTCOME_MISSING_LRU;
+                                } else {
+                                    outcomes[i] = ApplyResult.OUTCOME_UPLOADED;
+                                    okUploads.add(delta.uploads().get(i));
+                                    arenaResident.add(delta.uploads().get(i).tieredNodeKey());
+                                }
+                            }
+                            backing.applyDelta(
+                                    new CutSetDelta(
+                                            delta.frameIndex(),
+                                            delta.worldEpoch(),
+                                            okUploads,
+                                            delta.hideKeys(),
+                                            delta.unhideKeys(),
+                                            delta.retireKeys()));
+                            injectMissingLru[0] = false;
+                            return new ApplyResult(
+                                    n - 1,
+                                    delta.hideKeys().length,
+                                    delta.unhideKeys().length,
+                                    delta.retireKeys().length,
+                                    0,
+                                    outcomes,
+                                    n);
+                        }
+                        ApplyResult res = backing.applyDelta(delta);
+                        for (int i = 0; i < delta.uploads().size(); i++) {
+                            if (res.outcomeAt(i) == ApplyResult.OUTCOME_UPLOADED) {
+                                arenaResident.add(delta.uploads().get(i).tieredNodeKey());
+                            }
+                        }
+                        return res;
+                    }
+
+                    @Override
+                    public ArenaPressureSnapshot snapshotPressure(long frameIndex) {
+                        return backing.snapshotPressure(frameIndex);
+                    }
+
+                    @Override
+                    public int drainQuarantine(long completedFrameIndex) {
+                        return backing.drainQuarantine(completedFrameIndex);
+                    }
+
+                    @Override
+                    public void resetForEpoch(long newWorldEpoch) {
+                        arenaResident.clear();
+                        backing.resetForEpoch(newWorldEpoch);
+                    }
+                };
+        NestedMonotoneResidencyController controller =
+                new NestedMonotoneResidencyController(faultPort);
+        controller.pacingState().setSoftNonUrgentBudgetNanos(0L);
+
+        LodDesiredField.CameraFieldInput initCam =
+                new LodDesiredField.CameraFieldInput(
+                        8.0, 96.0, -80.0, 0.0, 0.0, 1.0, 70.0f, 70.0f, 720, 3.0f, 2, 28, false,
+                        1.0f, 12.0f, 2, -4, 7, false);
+        long f = 1L;
+        for (int i = 0; i < 32; i++) {
+            controller.stepFrame(f++, initCam, mask, ds);
+        }
+        LodDesiredField.CameraFieldInput refineCam =
+                new LodDesiredField.CameraFieldInput(
+                        8.0, 96.0, 120.0, 0.0, 0.0, 1.0, 70.0f, 70.0f, 720, 3.0f, 2, 14, false,
+                        1.0f, 12.0f, 2, -4, 7, false);
+        controller.setHostHorizSpeedMps(15.0);
+        controller.setFrameSolveBudgetNanos(
+                CutSetSolverPacingState.MAX_SHARED_WARM_SOLVE_BUDGET_NANOS, false);
+        controller.setCruiseSolverPhase(
+                CutSetSolverPacingState.CruiseSolverPhase.REFINE_AND_RETENTION);
+        // Stage enough batches so ny=0 children are pre-uploaded while ny=1 still has fresh
+        // uploads.
+        for (int i = 0; i < 16 && !controller.pacingState().stagedUploader.hasActiveStage(); i++) {
+            controller.stepFrame(f++, refineCam, mask, ds);
+        }
+        assertTrue(controller.pacingState().stagedUploader.hasActiveStage());
+        // Stage 2 more batches so multiple ny slices exist across staged + fresh on stop.
+        controller.stepFrame(f++, refineCam, mask, ds);
+        controller.stepFrame(f++, refineCam, mask, ds);
+        assertTrue(controller.pacingState().stagedUploader.hasActiveStage());
+
+        // Cruise-to-stop mixed COMMIT_NOW with injected OUTCOME_MISSING_LRU on last fresh upload.
+        controller.setHostHorizSpeedMps(0.0);
+        controller.setCruiseSolverPhase(CutSetSolverPacingState.CruiseSolverPhase.FULL);
+        injectMissingLru[0] = true;
+        controller.stepFrame(f++, refineCam, mask, ds);
+
+        assertFalse(
+                controller.pacingState().stagedUploader.hasActiveStage(),
+                "Partial failure on mixed staged COMMIT_NOW must abort active stage");
+        assertTrue(
+                controller.cache().auditInvariants(mask, ds).isClean(),
+                "Cache invariants must stay clean after partial staged commit rollback");
+        // Every resident cache entry MUST still be resident in GPU arena (zero CPU/GPU desync).
+        List<Long> desyncKeys = new ArrayList<>();
+        for (PyramidResidencyCache.NodeSnapshot snap :
+                controller.cache().inspectAllResidentNodes()) {
+            if (!arenaResident.contains(snap.tieredNodeKey())) {
+                desyncKeys.add(snap.tieredNodeKey());
+            }
+        }
+        assertTrue(
+                desyncKeys.isEmpty(),
+                "CPU cache has resident keys retired from GPU arena (desync): " + desyncKeys);
+    }
+
+    @Test
+    void fillMissingSubCellsSplitsUnhidingAndCrossParentNySiblingsInLockstep() {
+        PyramidDataSource ds = fullColumnDataSource();
+        ColumnEmptyMaskTable mask = new ColumnEmptyMaskTable();
+        mask.setSectionState(0, 4, 16, true, false);
+
+        PyramidResidencyCache cache = new PyramidResidencyCache();
+        long l3NegTiered =
+                PackedNodeKey.withTier(
+                        PackedNodeKey.fromSection(3, 0, -8, 16), ResidencyTier.SUPER);
+        long l3PosTiered =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(3, 0, 0, 16), ResidencyTier.SUPER);
+        cache.registerResident(
+                ticket(l3NegTiered, 3, 3),
+                PyramidResidencyCache.NO_PARENT,
+                PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                false,
+                false);
+        cache.registerResident(
+                ticket(l3PosTiered, 3, 3),
+                PyramidResidencyCache.NO_PARENT,
+                PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                false,
+                false);
+        // Cross-parent ACTIVE L2(ny=-1: sy=-4..-1) under L3(ny=-1).
+        long l2NegTiered =
+                PackedNodeKey.withTier(
+                        PackedNodeKey.fromSection(2, 0, -4, 16), ResidencyTier.SUPER);
+        cache.registerResident(
+                ticket(l2NegTiered, 2, 2),
+                l3NegTiered,
+                PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                false,
+                false);
+        // Same-parent DORMANT_HIDDEN L2(ny=0: sy=0..3) scheduled in unhideSet on the same frame.
+        long l2ZeroTiered =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(2, 0, 0, 16), ResidencyTier.SUPER);
+        cache.registerResident(
+                ticket(l2ZeroTiered, 2, 2),
+                l3PosTiered,
+                PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                false,
+                true);
+
+        LodDesiredField.CameraFieldInput cam = cameraAt(32.0, 90.0, 320.0, 4, 48, 3);
+        LodDesiredField.BaselineRingRadii radii = LodDesiredField.solveBaselineRingRadii(cam);
+        PrimitiveLongHashSet unhideSet = new PrimitiveLongHashSet(8);
+        unhideSet.add(l2ZeroTiered);
+        PrimitiveLongHashSet hideSet = new PrimitiveLongHashSet(8);
+        List<CutSetMaskSolver.PlannedHide> plannedHides = new ArrayList<>();
+        int[] stats = new int[4];
+        boolean[] pending = {false};
+
+        int used =
+                CutSetUrgentSplitPlanner.fillMissingSubCells(
+                        cache.entry(l3PosTiered),
+                        true,
+                        2L,
+                        cam,
+                        radii,
+                        cache,
+                        mask,
+                        ds,
+                        256,
+                        new ArrayList<>(),
+                        new ArrayList<>(),
+                        new ArrayList<>(),
+                        new ArrayList<>(),
+                        new PrimitiveLongHashSet(16),
+                        hideSet,
+                        unhideSet,
+                        plannedHides,
+                        new PrimitiveLongHashSet(8),
+                        stats,
+                        pending);
+        assertTrue(used > 0);
+        assertTrue(
+                hideSet.contains(l2ZeroTiered),
+                "Same-frame unhiding sibling L2(ny=0) MUST be hidden and split in lockstep");
+        assertFalse(
+                unhideSet.contains(l2ZeroTiered),
+                "Split unhiding sibling MUST be removed from unhideSet");
+        assertTrue(
+                hideSet.contains(l2NegTiered),
+                "Cross-parent ACTIVE sibling L2(ny=-1) MUST be hidden and split in lockstep");
+        boolean l2ZeroWasActive = false;
+        boolean l2NegWasActive = false;
+        for (CutSetMaskSolver.PlannedHide ph : plannedHides) {
+            if (ph.tieredKey() == l2ZeroTiered) {
+                l2ZeroWasActive = ph.wasActive();
+            } else if (ph.tieredKey() == l2NegTiered) {
+                l2NegWasActive = ph.wasActive();
+            }
+        }
+        assertTrue(l2ZeroWasActive, "Unhiding sibling PlannedHide must record wasActive=true");
+        assertTrue(
+                l2NegWasActive,
+                "Cross-parent ACTIVE sibling PlannedHide must record wasActive=true");
+    }
+
+    @Test
+    void admitNewInHorizonRootsAtomicAbortsStagedRootOnEmptyOrDirectCoarseSwitch() {
+        PyramidDataSource ds = fullColumnDataSource();
+        ColumnEmptyMaskTable mask = new ColumnEmptyMaskTable();
+        PyramidResidencyCache cache = new PyramidResidencyCache();
+        LodDesiredField.CameraFieldInput cam = cameraAt(8.0, 90.0, 8.0, 4, 48, 2);
+        LodDesiredField.BaselineRingRadii radii = LodDesiredField.solveBaselineRingRadii(cam);
+
+        long colKey = PackedNodeKey.columnKey(2, 0, 5);
+        long stagedKey =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(0, 0, 0, 20), ResidencyTier.L1_2M);
+        CutSetMaskSolver.PlannedUpload p1 =
+                new CutSetMaskSolver.PlannedUpload(
+                        ticket(stagedKey, 1, 0),
+                        PyramidResidencyCache.NO_PARENT,
+                        PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                        false,
+                        false,
+                        false);
+        CutSetMaskSolver.PlannedUpload p2 =
+                new CutSetMaskSolver.PlannedUpload(
+                        ticket(
+                                PackedNodeKey.withTier(
+                                        PackedNodeKey.fromSection(0, 0, 1, 20),
+                                        ResidencyTier.L1_2M),
+                                1,
+                                0),
+                        PyramidResidencyCache.NO_PARENT,
+                        PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                        false,
+                        false,
+                        false);
+
+        // Case 1: Empty candidates must abort dangling root stage immediately.
+        CutSetSolverPacingState pacingEmpty = new CutSetSolverPacingState();
+        pacingEmpty.stagedUploader.planOrStageColumn(
+                true,
+                colKey,
+                1L,
+                1,
+                List.of(p1, p2),
+                new ArrayList<>(),
+                new ArrayList<>(),
+                new ArrayList<>(),
+                new PrimitiveLongHashSet(4),
+                new PrimitiveLongHashSet(4),
+                new PrimitiveLongHashSet(4),
+                new PrimitiveLongHashSet(4));
+        pacingEmpty.stagedUploader.recordStagedUploaded(stagedKey);
+        PrimitiveLongHashSet retireEmpty = new PrimitiveLongHashSet(4);
+        CutSetColumnAtomicityPlanner.admitNewInHorizonRootsAtomic(
+                List.of(),
+                2,
+                ResidencyTier.SUPER,
+                2,
+                2L,
+                cam,
+                radii,
+                mask,
+                ds,
+                cache,
+                pacingEmpty,
+                0L,
+                64,
+                64,
+                new boolean[] {false},
+                new ArrayList<>(),
+                new ArrayList<>(),
+                new ArrayList<>(),
+                new ArrayList<>(),
+                new ArrayList<>(),
+                new PrimitiveLongHashSet(4),
+                new PrimitiveLongHashSet(4),
+                new PrimitiveLongHashSet(4),
+                new ArrayList<>(),
+                retireEmpty,
+                new int[4]);
+        assertFalse(
+                pacingEmpty.stagedUploader.hasActiveStage(),
+                "Empty root candidates must abort active root stage immediately");
+        assertTrue(
+                retireEmpty.contains(stagedKey),
+                "Aborting empty-candidates root stage must retire staged hidden keys");
+
+        // Case 2: Switching active staged root column to pureSkeleton direct coarse must abort
+        // active root stage instead of committing active root while leaving hidden stage dangling.
+        CutSetSolverPacingState pacingSwitch = new CutSetSolverPacingState();
+        pacingSwitch.stagedUploader.planOrStageColumn(
+                true,
+                colKey,
+                1L,
+                1,
+                List.of(p1, p2),
+                new ArrayList<>(),
+                new ArrayList<>(),
+                new ArrayList<>(),
+                new PrimitiveLongHashSet(4),
+                new PrimitiveLongHashSet(4),
+                new PrimitiveLongHashSet(4),
+                new PrimitiveLongHashSet(4));
+        pacingSwitch.stagedUploader.recordStagedUploaded(stagedKey);
+        long rootCanon = PackedNodeKey.pack(2, 0, 5, 0);
+        long rootTiered = PackedNodeKey.withTier(rootCanon, ResidencyTier.SUPER);
+        RootHorizonGridScanner.RootCandidate pureSkel =
+                new RootHorizonGridScanner.RootCandidate(
+                        rootCanon, rootTiered, 320.0, CutSetMaskSolver.L0Coverage.NONE, false);
+        PrimitiveLongHashSet retireSwitch = new PrimitiveLongHashSet(4);
+        List<UploadTicket> outUploads = new ArrayList<>();
+        boolean[] rootPending = {false};
+        CutSetColumnAtomicityPlanner.admitNewInHorizonRootsAtomic(
+                List.of(pureSkel),
+                2,
+                ResidencyTier.SUPER,
+                2,
+                2L,
+                cam,
+                radii,
+                mask,
+                ds,
+                cache,
+                pacingSwitch,
+                0L,
+                64,
+                64,
+                rootPending,
+                outUploads,
+                new ArrayList<>(),
+                new ArrayList<>(),
+                new ArrayList<>(),
+                new ArrayList<>(),
+                new PrimitiveLongHashSet(4),
+                new PrimitiveLongHashSet(4),
+                new PrimitiveLongHashSet(4),
+                new ArrayList<>(),
+                retireSwitch,
+                new int[4]);
+        assertFalse(
+                pacingSwitch.stagedUploader.hasActiveStage(),
+                "Switching staged root column to pureSkeleton must abort active root stage");
+        assertTrue(
+                retireSwitch.contains(stagedKey),
+                "Switching staged root column to pureSkeleton must retire staged hidden keys");
+        assertTrue(
+                rootPending[0], "Aborted root switch must signal rootPending for next-frame admit");
+        assertTrue(
+                outUploads.isEmpty(), "Aborted root switch must defer active root upload 1 frame");
     }
 }

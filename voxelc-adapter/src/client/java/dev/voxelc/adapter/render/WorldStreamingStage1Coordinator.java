@@ -117,10 +117,6 @@ public final class WorldStreamingStage1Coordinator {
     private long lastObservedUploadFailCount;
     private int readmitCooldownFrames;
     private int uploadFailBackoffShift;
-    private float prevCamFwdX;
-    private float prevCamFwdY;
-    private float prevCamFwdZ;
-    private boolean hasPrevCamFwd;
     private long lastObservedVclodDataGen = Long.MIN_VALUE;
     private boolean vclodReconcilePending;
     private long lastVclodReconcileFrame = Long.MIN_VALUE;
@@ -522,7 +518,6 @@ public final class WorldStreamingStage1Coordinator {
         spyglassZoomTracker.reset();
         streamDriver.onWorldReset();
         if (worldUnloaded) {
-            hasPrevCamFwd = false;
             lastObservedVclodDataGen = Long.MIN_VALUE;
             vclodReconcilePending = false;
             lastCameraChunkX = Integer.MIN_VALUE;
@@ -945,7 +940,9 @@ public final class WorldStreamingStage1Coordinator {
                         || camCz != lastCameraChunkZ;
         double horizSpeedMps =
                 cruiseInterleavePolicy.updateHorizontalSpeed(ringCamX, ringCamZ, frameNowNanos);
+        cruiseInterleavePolicy.updateFrameDtSec(dtSec);
         cruiseInterleavePolicy.updateVerticalMotion(ringCamY, frameNowNanos);
+        cruiseInterleavePolicy.updateAngularMotion(omegaDegPerSec, frameNowNanos);
         int retainedCountBefore = retainedLod0Tracker.retainedCount();
         boolean admissionPaused = gpuSession.isArenaAdmissionPaused();
         boolean hasHighPrioDirty = streamDriver.scheduler().residency().hasHighPriorityDirty();
@@ -990,7 +987,7 @@ public final class WorldStreamingStage1Coordinator {
                 (stationaryL0Catchup || heavyColdSurfaceStorm)
                         ? (Stage1CruiseInterleavePolicy.COLD_TERRAIN_PENDING_BYPASS_THRESHOLD
                                 + unrenderedSurfaceCount)
-                        : 0;
+                        : (l0DirtyCount > 0 ? 1 : 0);
         Stage1CruiseInterleavePolicy.PhasePlan phasePlan =
                 cruiseInterleavePolicy.selectPhase(
                         frameIndex,
@@ -1005,12 +1002,19 @@ public final class WorldStreamingStage1Coordinator {
                         effectiveTerrainPending,
                         0);
         boolean coldFastBacklog = regime == Stage1CruiseInterleavePolicy.Stage1Regime.CATCHUP_BURST;
+        boolean stationaryDirtyDrain =
+                cruiseInterleavePolicy.isSlowFrameStationaryDrain(
+                        streamingFrozen, maxArenaUtil, horizSpeedMps, l0DirtyCount);
+        boolean heavyStationary = stationaryDirtyDrain && l0DirtyCount >= 256;
+        boolean snapUploadBurst = coldFastBacklog || stationaryDirtyDrain;
         activeStage1StartNanos = stage1StartNanos;
         long stage1Deadline =
                 stage1StartNanos
-                        + (coldFastBacklog
-                                ? STAGE1_COLD_BURST_RT_BUDGET_NANOS
-                                : STAGE1_RT_BUDGET_NANOS);
+                        + Stage1CruiseInterleavePolicy.resolveStage1DeadlineOffsetNanos(
+                                heavyStationary,
+                                snapUploadBurst,
+                                STAGE1_RT_BUDGET_NANOS,
+                                STAGE1_COLD_BURST_RT_BUDGET_NANOS);
 
         if (phasePlan.runSnapshots()) {
             if (vclodReconcilePending
@@ -1024,12 +1028,16 @@ public final class WorldStreamingStage1Coordinator {
             deferredSnapshotDtSec = 0.0;
             if (!streamingFrozen && (!admissionPaused || hasHighPrioDirty || maxArenaUtil < 0.92)) {
                 long snapBudgetOverride =
-                        resolveStage1SnapshotBudgetNanos(
-                                initialBootstrap,
-                                inTeleportGrace,
-                                coldFastBacklog,
-                                stage1Deadline - nanoTimeSupplier.getAsLong());
-                boolean snapBurstMode = initialBootstrap || inTeleportGrace || coldFastBacklog;
+                        heavyStationary
+                                ? STAGE1_COLD_BURST_SNAP_BUDGET_CAP_NANOS * 2L
+                                : resolveStage1SnapshotBudgetNanos(
+                                        initialBootstrap,
+                                        inTeleportGrace,
+                                        snapUploadBurst,
+                                        stage1Deadline - nanoTimeSupplier.getAsLong());
+                int maxSnaps =
+                        CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME
+                                * (heavyStationary ? 2 : 1);
                 streamDriver.pumpMainThreadSnapshots(
                         mc.level,
                         ringCamX,
@@ -1041,9 +1049,9 @@ public final class WorldStreamingStage1Coordinator {
                         terrainCoordinator,
                         gpuSession.registrySync().macroMaskRegistry(),
                         assetContext,
-                        CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME,
+                        maxSnaps,
                         snapBudgetOverride,
-                        snapBurstMode);
+                        initialBootstrap || inTeleportGrace || snapUploadBurst);
             }
         } else if (!streamingFrozen) {
             deferredSnapshotDtSec = Math.min(0.25, deferredSnapshotDtSec + dtSec);
@@ -1053,18 +1061,23 @@ public final class WorldStreamingStage1Coordinator {
             gpuSession.pollGpuVisibilityFeedback(frameIndex);
             if (terrainCoordinator.pendingUploadCount() > 0) {
                 long uploadBudgetNanos =
-                        resolveStage1UploadBudgetNanos(
-                                initialBootstrap,
-                                inTeleportGrace,
-                                phasePlan.interleaved(),
-                                coldFastBacklog,
-                                stage1Deadline - nanoTimeSupplier.getAsLong());
+                        heavyStationary
+                                ? STAGE1_COLD_BURST_UPLOAD_BUDGET_CAP_NANOS * 2L
+                                : resolveStage1UploadBudgetNanos(
+                                        initialBootstrap,
+                                        inTeleportGrace,
+                                        phasePlan.interleaved(),
+                                        snapUploadBurst,
+                                        stage1Deadline - nanoTimeSupplier.getAsLong());
                 int effectiveUploadBudget =
-                        (initialBootstrap || stationaryL0Catchup || heavyColdSurfaceStorm)
-                                ? Math.max(
-                                        uploadBudget,
-                                        CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME)
-                                : uploadBudget;
+                        Stage1CruiseInterleavePolicy.resolveEffectiveUploadBudget(
+                                uploadBudget,
+                                CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME,
+                                heavyStationary,
+                                initialBootstrap
+                                        || stationaryL0Catchup
+                                        || heavyColdSurfaceStorm
+                                        || stationaryDirtyDrain);
                 uploaded =
                         gpuSession.drainAndUploadSections(
                                 terrainCoordinator,
@@ -1255,29 +1268,8 @@ public final class WorldStreamingStage1Coordinator {
         if (camFrame == null) {
             return 0.0f;
         }
-        float fx = camFrame.forwardX();
-        float fy = camFrame.forwardY();
-        float fz = camFrame.forwardZ();
-        float lenSq = fx * fx + fy * fy + fz * fz;
-        if (lenSq <= 1e-8f) {
-            return 0.0f;
-        }
-        float inv = (float) (1.0 / Math.sqrt(lenSq));
-        fx *= inv;
-        fy *= inv;
-        fz *= inv;
-        float omega = 0.0f;
-        if (hasPrevCamFwd && dtSec > 1e-4) {
-            double dot =
-                    Math.clamp(fx * prevCamFwdX + fy * prevCamFwdY + fz * prevCamFwdZ, -1.0, 1.0);
-            double angleDeg = Math.toDegrees(Math.acos(dot));
-            omega = (float) (angleDeg / Math.max(dtSec, 1.0 / 240.0));
-        }
-        prevCamFwdX = fx;
-        prevCamFwdY = fy;
-        prevCamFwdZ = fz;
-        hasPrevCamFwd = true;
-        return omega;
+        return cruiseInterleavePolicy.computeAngularVelocityDegPerSec(
+                camFrame.forwardX(), camFrame.forwardY(), camFrame.forwardZ(), dtSec);
     }
 
     private void handleArenaPressureRecovery(

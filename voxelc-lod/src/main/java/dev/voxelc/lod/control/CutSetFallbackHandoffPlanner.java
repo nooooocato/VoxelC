@@ -66,6 +66,10 @@ final class CutSetFallbackHandoffPlanner {
             PyramidResidencyCache cache,
             PyramidDataSource dataSource,
             PrimitiveLongHashSet retireSet) {
+        if (!CutSetTreeQueries.hasNonRetiredFallbackRootInBounds(
+                subBoundsCanonicalKey, cache, retireSet)) {
+            return true;
+        }
         PrimitiveLongList fallbacks = new PrimitiveLongList();
         CutSetTreeQueries.collectNonRetiredFallbackRootsInBounds(
                 subBoundsCanonicalKey, cache, retireSet, fallbacks);
@@ -159,7 +163,69 @@ final class CutSetFallbackHandoffPlanner {
         return forced;
     }
 
-    private static PrimitiveLongHashSet markForcedSubColumns(
+    static PrimitiveLongHashSet collectForcedSplitColumnsForEntries(
+            List<PyramidResidencyCache.NodeEntry> entries,
+            int parentShift,
+            LodDesiredField.CameraFieldInput camera,
+            LodDesiredField.BaselineRingRadii radii,
+            ColumnEmptyMaskView mask,
+            PyramidDataSource dataSource,
+            PyramidResidencyCache cache,
+            PrimitiveLongHashSet retireSet) {
+        if (parentShift <= 2 || entries.isEmpty()) {
+            return null;
+        }
+        PrimitiveLongHashSet forced = null;
+        for (int pass = 0; pass < parentShift - 2; pass++) {
+            for (int i = 0, n = entries.size(); i < n; i++) {
+                forced =
+                        markForcedSubColumns(
+                                entries.get(i).canonicalKey,
+                                parentShift,
+                                camera,
+                                radii,
+                                mask,
+                                dataSource,
+                                cache,
+                                retireSet,
+                                forced);
+            }
+        }
+        return forced;
+    }
+
+    static PrimitiveLongHashSet collectForcedSplitColumnsForRefine(
+            List<CutSetMaskSolver.RefineCandidate> members,
+            int parentShift,
+            LodDesiredField.CameraFieldInput camera,
+            LodDesiredField.BaselineRingRadii radii,
+            ColumnEmptyMaskView mask,
+            PyramidDataSource dataSource,
+            PyramidResidencyCache cache,
+            PrimitiveLongHashSet retireSet) {
+        if (parentShift <= 2 || members.isEmpty()) {
+            return null;
+        }
+        PrimitiveLongHashSet forced = null;
+        for (int pass = 0; pass < parentShift - 2; pass++) {
+            for (int i = 0, n = members.size(); i < n; i++) {
+                forced =
+                        markForcedSubColumns(
+                                members.get(i).node().canonicalKey,
+                                parentShift,
+                                camera,
+                                radii,
+                                mask,
+                                dataSource,
+                                cache,
+                                retireSet,
+                                forced);
+            }
+        }
+        return forced;
+    }
+
+    static PrimitiveLongHashSet markForcedSubColumns(
             long parentCanonicalKey,
             int parentShift,
             LodDesiredField.CameraFieldInput camera,
@@ -258,9 +324,13 @@ final class CutSetFallbackHandoffPlanner {
             PyramidDataSource dataSource,
             PyramidResidencyCache cache,
             int remPhysical,
+            int warmFrameRoom,
+            StagedAtomicColumnUploader stagedUploader,
             boolean[] outAnyMissingIntermediateSuper,
+            boolean[] outStagedBatch,
             List<UploadTicket> uploads,
             List<CutSetMaskSolver.PlannedUpload> plannedUploads,
+            List<CutSetMaskSolver.PlannedUpload> stagedCommitUploads,
             List<CutSetMaskSolver.PlannedReparent> plannedReparents,
             List<CutSetMaskSolver.PlannedHandoffRetire> plannedHandoffRetires,
             PrimitiveLongHashSet uploadedKeySet,
@@ -375,34 +445,61 @@ final class CutSetFallbackHandoffPlanner {
             slicePhysRem -= sliceUploads.size();
         }
 
-        for (int ri = 0, rn = colHiddenRetires.size(); ri < rn; ri++) {
-            long fk = colHiddenRetires.get(ri);
-            retireSet.add(fk);
-            hideSet.remove(fk);
-            unhideSet.remove(fk);
+        long rootColKey =
+                PackedNodeKey.columnKey(
+                        rootShift,
+                        PackedNodeKey.nx(colCands.get(0).canonicalKey()),
+                        PackedNodeKey.nz(colCands.get(0).canonicalKey()));
+        int beforeUploads = uploads.size();
+        if (stagedUploader != null
+                && (colPlanned.size() > warmFrameRoom
+                        || stagedUploader.isActiveRootStage(rootColKey))) {
+            StagedAtomicColumnUploader.StageDecision dec =
+                    stagedUploader.planOrStageColumn(
+                            true,
+                            rootColKey,
+                            frameIndex,
+                            warmFrameRoom,
+                            colPlanned,
+                            uploads,
+                            plannedUploads,
+                            stagedCommitUploads,
+                            uploadedKeySet,
+                            hideSet,
+                            unhideSet,
+                            retireSet);
+            if (dec == StagedAtomicColumnUploader.StageDecision.STAGED_BATCH_EMITTED) {
+                if (outStagedBatch != null) {
+                    outStagedBatch[0] = true;
+                }
+                return uploads.size() - beforeUploads;
+            }
+            if (dec == StagedAtomicColumnUploader.StageDecision.SKIP_BUSY) {
+                return 0;
+            }
+        } else {
+            uploads.addAll(colUploads);
+            for (UploadTicket ut : colUploads) {
+                uploadedKeySet.add(ut.tieredNodeKey());
+            }
+            plannedUploads.addAll(colPlanned);
         }
-        for (CutSetMaskSolver.PlannedHandoffRetire phr : colHandoffRetires) {
-            plannedHandoffRetires.add(phr);
-            long fk = phr.fallbackTieredKey();
-            retireSet.add(fk);
-            hideSet.remove(fk);
-            unhideSet.remove(fk);
-        }
-        if (!colHiddenRetires.isEmpty() || !colHandoffRetires.isEmpty()) {
-            plannedHides.removeIf(h -> retireSet.contains(h.tieredKey()));
-        }
-        uploads.addAll(colUploads);
-        for (UploadTicket ut : colUploads) {
-            uploadedKeySet.add(ut.tieredNodeKey());
-        }
-        plannedUploads.addAll(colPlanned);
+
+        applySplitRetires(
+                colHiddenRetires,
+                colHandoffRetires,
+                plannedHandoffRetires,
+                retireSet,
+                hideSet,
+                unhideSet,
+                plannedHides);
         plannedReparents.addAll(colReparents);
         for (CutSetMaskSolver.PlannedHide ph : colPlannedHides) {
             hideSet.add(ph.tieredKey());
             plannedHides.add(ph);
         }
         stats[1] += colDerived[0];
-        return colUploads.size();
+        return Math.max(1, uploads.size() - beforeUploads);
     }
 
     static void commitDirectCoarseRootHandoff(
@@ -515,59 +612,72 @@ final class CutSetFallbackHandoffPlanner {
         return ordered;
     }
 
-    static boolean collectRecursiveSplitForBootstrap(
-            long parentTieredKey,
-            long parentCanonicalKey,
-            int parentShift,
-            int parentLod,
-            long frameIndex,
-            LodDesiredField.CameraFieldInput camera,
-            LodDesiredField.BaselineRingRadii radii,
-            PyramidResidencyCache cache,
-            ColumnEmptyMaskView mask,
-            PyramidDataSource dataSource,
-            int budgetLimit,
-            boolean allowQuarantinedChildren,
-            boolean allowFallbackReparent,
-            List<UploadTicket> subUploads,
-            List<CutSetMaskSolver.PlannedUpload> subPlanned,
-            List<Long> subHides,
-            List<CutSetMaskSolver.PlannedReparent> subReparents,
-            PrimitiveLongList subHiddenL0FallbackRetires,
-            List<CutSetMaskSolver.PlannedHandoffRetire> subHandoffRetires,
-            PrimitiveLongHashSet globalUploadedKeys,
+    static void applySplitRetires(
+            PrimitiveLongList hiddenRetires,
+            List<CutSetMaskSolver.PlannedHandoffRetire> handoffRetires,
+            List<CutSetMaskSolver.PlannedHandoffRetire> outHandoffRetires,
             PrimitiveLongHashSet retireSet,
-            int[] localDerived,
-            boolean[] outMissingIntermediateSuper,
-            boolean[] outSkippedAnyL0,
-            boolean[] outSkippedUnrolledChild) {
-        return collectRecursiveSplitForBootstrap(
-                parentTieredKey,
-                parentCanonicalKey,
-                parentShift,
-                parentLod,
-                frameIndex,
-                camera,
-                radii,
-                cache,
-                mask,
-                dataSource,
-                budgetLimit,
-                allowQuarantinedChildren,
-                allowFallbackReparent,
-                subUploads,
-                subPlanned,
-                subHides,
-                subReparents,
-                subHiddenL0FallbackRetires,
-                subHandoffRetires,
-                globalUploadedKeys,
-                retireSet,
-                localDerived,
-                outMissingIntermediateSuper,
-                outSkippedAnyL0,
-                outSkippedUnrolledChild,
-                null);
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
+            List<CutSetMaskSolver.PlannedHide> plannedHides) {
+        for (int ri = 0, rn = hiddenRetires.size(); ri < rn; ri++) {
+            long fk = hiddenRetires.get(ri);
+            retireSet.add(fk);
+            hideSet.remove(fk);
+            unhideSet.remove(fk);
+        }
+        for (CutSetMaskSolver.PlannedHandoffRetire phr : handoffRetires) {
+            outHandoffRetires.add(phr);
+            long fk = phr.fallbackTieredKey();
+            retireSet.add(fk);
+            hideSet.remove(fk);
+            unhideSet.remove(fk);
+        }
+        if (plannedHides != null && (!hiddenRetires.isEmpty() || !handoffRetires.isEmpty())) {
+            plannedHides.removeIf(h -> retireSet.contains(h.tieredKey()));
+        }
+    }
+
+    static void stageDirectCoarseChild(
+            long childCanonical,
+            long childTiered,
+            ResidencyTier childTier,
+            int childLod,
+            int childShift,
+            long parentTieredKey,
+            long frameIndex,
+            boolean urgentRdEdge,
+            PyramidResidencyCache cache,
+            PyramidDataSource dataSource,
+            PrimitiveLongHashSet retireSet,
+            List<UploadTicket> outUploads,
+            List<CutSetMaskSolver.PlannedUpload> outPlanned,
+            List<CutSetMaskSolver.PlannedHandoffRetire> outHandoffRetires) {
+        UploadTicket directTicket =
+                CutSetMaskSolver.buildNativeTicket(
+                        childCanonical,
+                        childTier,
+                        childLod,
+                        childShift,
+                        false,
+                        frameIndex,
+                        dataSource);
+        outUploads.add(directTicket);
+        outPlanned.add(
+                new CutSetMaskSolver.PlannedUpload(
+                        directTicket,
+                        parentTieredKey,
+                        PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                        false,
+                        false,
+                        urgentRdEdge));
+        PrimitiveLongList fbs = new PrimitiveLongList();
+        CutSetTreeQueries.collectNonRetiredFallbackRootsInBounds(
+                childCanonical, cache, retireSet, fbs);
+        for (int i = 0, n = fbs.size(); i < n; i++) {
+            outHandoffRetires.add(
+                    new CutSetMaskSolver.PlannedHandoffRetire(fbs.get(i), childTiered));
+        }
     }
 
     static boolean collectRecursiveSplitForBootstrap(
@@ -674,32 +784,21 @@ final class CutSetFallbackHandoffPlanner {
                                     cache,
                                     dataSource,
                                     retireSet)) {
-                        UploadTicket directTicket =
-                                CutSetMaskSolver.buildNativeTicket(
-                                        childCanonical,
-                                        childTier,
-                                        childLod,
-                                        childShift,
-                                        false,
-                                        frameIndex,
-                                        dataSource);
-                        subUploads.add(directTicket);
-                        subPlanned.add(
-                                new CutSetMaskSolver.PlannedUpload(
-                                        directTicket,
-                                        parentTieredKey,
-                                        PyramidResidencyCache.NodeResidencyState.ACTIVE,
-                                        false,
-                                        false,
-                                        false));
-                        PrimitiveLongList fbs = new PrimitiveLongList();
-                        CutSetTreeQueries.collectNonRetiredFallbackRootsInBounds(
-                                childCanonical, cache, retireSet, fbs);
-                        for (int i = 0, n = fbs.size(); i < n; i++) {
-                            subHandoffRetires.add(
-                                    new CutSetMaskSolver.PlannedHandoffRetire(
-                                            fbs.get(i), childTiered));
-                        }
+                        stageDirectCoarseChild(
+                                childCanonical,
+                                childTiered,
+                                childTier,
+                                childLod,
+                                childShift,
+                                parentTieredKey,
+                                frameIndex,
+                                false,
+                                cache,
+                                dataSource,
+                                retireSet,
+                                subUploads,
+                                subPlanned,
+                                subHandoffRetires);
                         continue;
                     }
                     if ((cov == CutSetMaskSolver.L0Coverage.PARTIAL || hasFallback || forceSplit)

@@ -96,6 +96,9 @@ final class Stage1CruiseInterleavePolicy {
 
     private static final double VERTICAL_MOVE_MIN_DELTA = 0.05;
     private static final long VERTICAL_MOVE_HOLD_NANOS = 500_000_000L;
+    private static final float ANGULAR_MOVE_MIN_OMEGA_DEG_PER_SEC = 5.0f;
+    private static final long ANGULAR_MOVE_HOLD_NANOS = 250_000_000L;
+    private static final double SLOW_FRAME_DT_SEC_THRESHOLD = 0.025;
     private static final double STATIONARY_HORIZ_SPEED_EPS = 0.5;
     private static final long WORLD_JOIN_ARM_TIMEOUT_NANOS = 4_000_000_000L;
     static final int MAX_BOOTSTRAP_VIEW_CENTER_ANCHOR_FRAMES = 60;
@@ -153,6 +156,12 @@ final class Stage1CruiseInterleavePolicy {
     private long instantSprintUntilNanos = Long.MIN_VALUE;
     private long fastFlightBypassUntilNanos = Long.MIN_VALUE;
     private long verticalMoveUntilNanos = Long.MIN_VALUE;
+    private float prevCamFwdX;
+    private float prevCamFwdY;
+    private float prevCamFwdZ;
+    private boolean hasPrevCamFwd;
+    private long angularMoveUntilNanos = Long.MIN_VALUE;
+    private double smoothedFrameDtSec = 1.0 / 60.0;
     private long lastSpeedSampleNanos = Long.MIN_VALUE;
     private double cachedHorizSpeedMps;
     private int consecutiveFastSpeedBuckets;
@@ -177,6 +186,9 @@ final class Stage1CruiseInterleavePolicy {
         instantSprintUntilNanos = Long.MIN_VALUE;
         fastFlightBypassUntilNanos = Long.MIN_VALUE;
         verticalMoveUntilNanos = Long.MIN_VALUE;
+        angularMoveUntilNanos = Long.MIN_VALUE;
+        hasPrevCamFwd = false;
+        smoothedFrameDtSec = 1.0 / 60.0;
         lastSpeedSampleNanos = Long.MIN_VALUE;
         cachedHorizSpeedMps = 0.0;
         consecutiveFastSpeedBuckets = 0;
@@ -367,6 +379,39 @@ final class Stage1CruiseInterleavePolicy {
         return l0DirtyCount > COLD_TERRAIN_PENDING_BYPASS_THRESHOLD && hasInRangeDirtyBacklog;
     }
 
+    boolean isAngularMoveActive() {
+        return angularMoveUntilNanos != Long.MIN_VALUE
+                && lastSpeedSampleNanos != Long.MIN_VALUE
+                && lastSpeedSampleNanos < angularMoveUntilNanos;
+    }
+
+    /** Tracks smoothed frame interval so stationary burst catch-up engages only below 40 FPS. */
+    void updateFrameDtSec(double dtSec) {
+        if (Double.isFinite(dtSec) && dtSec > 0.0) {
+            smoothedFrameDtSec = smoothedFrameDtSec * 0.8 + Math.clamp(dtSec, 0.001, 0.25) * 0.2;
+        }
+    }
+
+    boolean isSlowFramePacing() {
+        return smoothedFrameDtSec >= SLOW_FRAME_DT_SEC_THRESHOLD;
+    }
+
+    /**
+     * Returns {@code true} when sustained slow frame pacing ({@code <= 40 FPS}) needs expanded
+     * stationary dirty-drain budgets to preserve wall-clock settle convergence without inflating
+     * high-FPS cruise {@code p99}.
+     */
+    boolean isSlowFrameStationaryDrain(
+            boolean streamingFrozen, double maxArenaUtil, double horizSpeedMps, int l0DirtyCount) {
+        return !streamingFrozen
+                && isSlowFramePacing()
+                && !isVerticalMoveActive()
+                && !isAngularMoveActive()
+                && maxArenaUtil < VmaRegionArena.PRESSURE_LOW_WATER
+                && horizSpeedMps < STATIONARY_HORIZ_SPEED_EPS
+                && l0DirtyCount > 0;
+    }
+
     /**
      * Tracks vertical Y motion so vertical dives (e.g. Leg C Y=400->110) stay interleaved rather
      * than triggering stationary settle bypass.
@@ -378,6 +423,42 @@ final class Stage1CruiseInterleavePolicy {
             verticalMoveUntilNanos = Long.MIN_VALUE;
         }
         lastY = camY;
+    }
+
+    /** Computes camera angular speed (deg/s) from successive unit forward vectors. */
+    float computeAngularVelocityDegPerSec(float fx, float fy, float fz, double dtSec) {
+        float lenSq = fx * fx + fy * fy + fz * fz;
+        if (lenSq <= 1e-8f) {
+            return 0.0f;
+        }
+        float inv = (float) (1.0 / Math.sqrt(lenSq));
+        fx *= inv;
+        fy *= inv;
+        fz *= inv;
+        float omega = 0.0f;
+        if (hasPrevCamFwd && dtSec > 1e-4) {
+            double dot =
+                    Math.clamp(fx * prevCamFwdX + fy * prevCamFwdY + fz * prevCamFwdZ, -1.0, 1.0);
+            omega = (float) (Math.toDegrees(Math.acos(dot)) / Math.max(dtSec, 1.0 / 240.0));
+        }
+        prevCamFwdX = fx;
+        prevCamFwdY = fy;
+        prevCamFwdZ = fz;
+        hasPrevCamFwd = true;
+        return omega;
+    }
+
+    /**
+     * Tracks in-place yaw/pitch rotation so rapid 360-degree yaw sweeps (e.g. Leg B) stay
+     * budget-bounded rather than triggering stationary dirty-drain bursts.
+     */
+    void updateAngularMotion(float omegaDegPerSec, long nowNanos) {
+        if (Float.isFinite(omegaDegPerSec)
+                && Math.abs(omegaDegPerSec) >= ANGULAR_MOVE_MIN_OMEGA_DEG_PER_SEC) {
+            angularMoveUntilNanos = nowNanos + ANGULAR_MOVE_HOLD_NANOS;
+        } else if (angularMoveUntilNanos != Long.MIN_VALUE && nowNanos >= angularMoveUntilNanos) {
+            angularMoveUntilNanos = Long.MIN_VALUE;
+        }
     }
 
     /**
@@ -578,12 +659,13 @@ final class Stage1CruiseInterleavePolicy {
                 verticalMoveUntilNanos != Long.MIN_VALUE
                         && lastSpeedSampleNanos != Long.MIN_VALUE
                         && lastSpeedSampleNanos < verticalMoveUntilNanos;
-        boolean stationaryPendingHorizon =
-                lastHorizonStepPendingWork
+        boolean stationaryPendingWork =
+                (lastHorizonStepPendingWork || (isSlowFramePacing() && terrainPendingCount > 0))
                         && !verticalMoveActive
+                        && !isAngularMoveActive()
                         && speedBlocksPerSec < STATIONARY_HORIZ_SPEED_EPS;
         double effectiveSpeed =
-                (cooldownActive || stationaryPendingHorizon)
+                (cooldownActive || stationaryPendingWork)
                         ? Math.max(speedBlocksPerSec, FAST_BYPASS_SPEED_MPS)
                         : speedBlocksPerSec;
         PhasePlan plan =
@@ -645,6 +727,25 @@ final class Stage1CruiseInterleavePolicy {
         return CutSetSolverPacingState.CruiseSolverPhase.REFINE_AND_RETENTION;
     }
 
+    static long resolveStage1DeadlineOffsetNanos(
+            boolean heavyStationary, boolean snapUploadBurst, long calmNanos, long burstNanos) {
+        if (heavyStationary) {
+            return burstNanos * 2L;
+        }
+        return snapUploadBurst ? burstNanos : calmNanos;
+    }
+
+    static int resolveEffectiveUploadBudget(
+            int baseUploadBudget,
+            int defaultMaxSnaps,
+            boolean heavyStationary,
+            boolean burstMinActive) {
+        if (!burstMinActive) {
+            return baseUploadBudget;
+        }
+        return Math.max(baseUploadBudget, defaultMaxSnaps * (heavyStationary ? 2 : 1));
+    }
+
     /**
      * Returns {@code true} when {@code pruneL0EmptyMaskOutsideRadius} should run on the solver
      * frame ({@code FULL} or {@code retainedAfter > 64}); calm interleaved {@code
@@ -697,6 +798,7 @@ final class Stage1CruiseInterleavePolicy {
         instantSprintUntilNanos = Long.MIN_VALUE;
         fastFlightBypassUntilNanos = Long.MIN_VALUE;
         verticalMoveUntilNanos = Long.MIN_VALUE;
+        angularMoveUntilNanos = Long.MIN_VALUE;
         lastSpeedSampleNanos = nowNanos;
         cachedHorizSpeedMps = 0.0;
     }

@@ -135,6 +135,8 @@ public final class WorldSectionResidencyTable {
     private int[] highPrioDirtySlotList;
     private int[] slotToHighPrioIdx;
     private RadialDirtyBucketIndex radialIndex;
+    private RetentionEvictedSlotTracker retentionEvictedTracker;
+    private final int[] boundedReconcileScratch = new int[2];
     private int mask;
     private int size;
     private int usedSlots;
@@ -938,24 +940,7 @@ public final class WorldSectionResidencyTable {
 
     /** Synchronizes GPU arena pressure eviction for a section whose chunk is still loaded. */
     public boolean markEvictedFromArena(long nodeKey) {
-        drainPendingWorkerEvents();
-        int idx = findSlot(nodeKey);
-        if (idx < 0) {
-            return false;
-        }
-        gpuPresence[idx] = 0;
-        if (states[idx] == STATE_RESIDENT) {
-            residentCount--;
-            states[idx] = STATE_PRESSURE_EVICTED;
-            dirtyFlags[idx] = 0;
-            generations[idx] = ++nextGeneration;
-            pressureEvictedCount++;
-            return true;
-        }
-        if (states[idx] == STATE_DIRTY) {
-            refreshDirtySlotClassification(idx);
-        }
-        return false;
+        return onArenaEvict(nodeKey, 0xFF);
     }
 
     /**
@@ -978,6 +963,7 @@ public final class WorldSectionResidencyTable {
             if ((residentLods[idx] & 0x7) == 0) {
                 residentLods[idx] = 1;
             }
+            retentionEvictedTracker.add(idx);
             generations[idx] = ++nextGeneration;
             return true;
         }
@@ -996,19 +982,23 @@ public final class WorldSectionResidencyTable {
         if (pressureEvictedCount == 0 || maxCount <= 0) {
             return 0;
         }
-        int readmitted = 0;
-        for (int i = 0; i < keys.length && readmitted < maxCount; i++) {
-            if (slotOccupancy[i] == SLOT_OCCUPIED
-                    && states[i] == STATE_PRESSURE_EVICTED
-                    && (predicate == null || predicate.test(keys[i]))) {
-                pressureEvictedCount--;
-                states[i] = STATE_DIRTY;
-                dirtyFlags[i] = (byte) ((dirtyFlags[i] & 0xFF) | DIRTY_GEO);
-                generations[i] = ++nextGeneration;
-                addDirtySlot(i);
-                readmitted++;
-            }
-        }
+        int readmitted =
+                RetentionEvictedSlotTracker.readmitPressureEvicted(
+                        slotOccupancy,
+                        states,
+                        dirtyFlags,
+                        keys,
+                        generations,
+                        SLOT_OCCUPIED,
+                        STATE_PRESSURE_EVICTED,
+                        STATE_DIRTY,
+                        DIRTY_GEO,
+                        predicate,
+                        maxCount,
+                        nextGeneration,
+                        this::addDirtySlot);
+        pressureEvictedCount -= readmitted;
+        nextGeneration += readmitted;
         return readmitted;
     }
 
@@ -1022,35 +1012,27 @@ public final class WorldSectionResidencyTable {
         return highPrioDirtyCount;
     }
 
-    /**
-     * Demotes stale {@link #DIRTY_HIGH_PRIORITY} / {@link #DIRTY_SYNC_EDIT} dirty slots whose XZ
-     * Chebyshev distance from {@code (camSecX, camSecZ)} exceeds {@code maxChebXz} back to normal
-     * radial {@link #DIRTY_GEO} priority without dropping their dirty state.
-     */
+    /** Demotes stale high-priority dirty slots past {@code maxChebXz} to normal radial priority. */
     public int demoteFarHighPriorityDirty(int camSecX, int camSecZ, int maxChebXz) {
         drainPendingWorkerEvents();
         if (highPrioDirtyCount == 0 || maxChebXz < 0) {
             return 0;
         }
-        int demoted = 0;
-        long[] keyArr = keys;
-        byte[] flagArr = dirtyFlags;
-        for (int i = highPrioDirtyCount - 1; i >= 0; i--) {
-            int idx = highPrioDirtySlotList[i];
-            long key = keyArr[idx];
-            int chebXz =
-                    Math.max(
-                            Math.abs(PackedNodeKey.originSectionX(key) - camSecX),
-                            Math.abs(PackedNodeKey.originSectionZ(key) - camSecZ));
-            if (chebXz > maxChebXz) {
-                int remainingFlags =
-                        (flagArr[idx] & 0xFF) & ~(DIRTY_HIGH_PRIORITY | DIRTY_SYNC_EDIT);
-                flagArr[idx] = (byte) (remainingFlags == 0 ? DIRTY_GEO : remainingFlags);
-                removeHighPrioSlot(idx);
-                refreshDirtySlotClassification(idx);
-                demoted++;
-            }
-        }
+        int demoted =
+                RetentionEvictedSlotTracker.demoteFarHighPriorityDirty(
+                        highPrioDirtySlotList,
+                        highPrioDirtyCount,
+                        keys,
+                        dirtyFlags,
+                        camSecX,
+                        camSecZ,
+                        maxChebXz,
+                        DIRTY_HIGH_PRIORITY | DIRTY_SYNC_EDIT,
+                        DIRTY_GEO,
+                        idx -> {
+                            removeHighPrioSlot(idx);
+                            refreshDirtySlotClassification(idx);
+                        });
         if (highPrioDirtyCount == 0 || highPrioScanCursor >= highPrioDirtyCount) {
             highPrioScanCursor = 0;
         }
@@ -1419,34 +1401,45 @@ public final class WorldSectionResidencyTable {
         }
     }
 
+    /** Returns {@code true} iff any retention-evicted slots are tracked. */
+    public boolean hasRetentionEvicted() {
+        return retentionEvictedTracker.hasEntries();
+    }
+
+    /** Promotes eligible retention-evicted slots back to {@code STATE_DIRTY} in O(evicted). */
+    public int reDirtyRetentionEvicted(ResidentLodPredicate predicate) {
+        drainPendingWorkerEvents();
+        if (size == 0 || predicate == null || !retentionEvictedTracker.hasEntries()) {
+            return 0;
+        }
+        return retentionEvictedTracker.promoteEligible(
+                slotOccupancy,
+                states,
+                residentLods,
+                keys,
+                SLOT_OCCUPIED,
+                STATE_EMPTY,
+                predicate,
+                this::reDirtySlotFromTracker);
+    }
+
     /** Re-queues settled sections/nodes when Clipmap LOD target changes. */
     public int reDirtyMismatchedLods(ResidentLodPredicate predicate) {
         drainPendingWorkerEvents();
         if (size == 0 || predicate == null) {
             return 0;
         }
-        int requeued = 0;
-        byte[] stateArr = states;
-        byte[] lodArr = residentLods;
-        long[] keyArr = keys;
-        for (int i = 0; i < keyArr.length; i++) {
-            byte st = stateArr[i];
-            if (st != STATE_RESIDENT && (st != STATE_EMPTY || (lodArr[i] & 0xFF) == 0)) {
-                continue;
-            }
-            if (predicate.needsLodTransition(keyArr[i], lodArr[i], st == STATE_EMPTY)) {
-                transitionToDirty(i, DIRTY_GEO);
-                requeued++;
-            }
-        }
         reconcileScanCursor = 0;
-        return requeued;
+        return RetentionEvictedSlotTracker.reDirtyAllMismatched(
+                states,
+                residentLods,
+                keys,
+                STATE_RESIDENT,
+                STATE_EMPTY,
+                predicate,
+                this::reDirtySlotFromTracker);
     }
 
-    /**
-     * Incrementally re-queues settled sections/nodes with mismatched Clipmap LOD targets using a
-     * persistent table cursor, bounding single-frame Render-Thread work on large residency tables.
-     */
     public int reDirtyMismatchedLodsBounded(
             ResidentLodPredicate predicate,
             int maxTableSlots,
@@ -1459,38 +1452,28 @@ public final class WorldSectionResidencyTable {
         if (size == 0 || predicate == null || maxTableSlots <= 0 || maxCheckedResidents <= 0) {
             return 0;
         }
-        byte[] stateArr = states;
-        byte[] lodArr = residentLods;
-        long[] keyArr = keys;
-        int len = keyArr.length;
-        int limitSlots = Math.min(maxTableSlots, len);
-        int cursor = reconcileScanCursor;
-        if (cursor < 0 || cursor >= len) {
-            cursor = 0;
-        }
-        int requeued = 0;
-        int checked = 0;
-        int scanned = 0;
-        while (scanned < limitSlots && checked < maxCheckedResidents) {
-            byte st = stateArr[cursor];
-            if (st == STATE_RESIDENT || (st == STATE_EMPTY && (lodArr[cursor] & 0xFF) != 0)) {
-                checked++;
-                if (predicate.needsLodTransition(
-                        keyArr[cursor], lodArr[cursor], st == STATE_EMPTY)) {
-                    transitionToDirty(cursor, DIRTY_GEO);
-                    requeued++;
-                }
-            }
-            scanned++;
-            if (++cursor >= len) {
-                cursor = 0;
-            }
-        }
-        reconcileScanCursor = cursor;
+        int requeued =
+                RetentionEvictedSlotTracker.reDirtyBoundedMismatched(
+                        states,
+                        residentLods,
+                        keys,
+                        STATE_RESIDENT,
+                        STATE_EMPTY,
+                        predicate,
+                        maxTableSlots,
+                        maxCheckedResidents,
+                        reconcileScanCursor,
+                        boundedReconcileScratch,
+                        this::reDirtySlotFromTracker);
+        reconcileScanCursor = boundedReconcileScratch[0];
         if (outSlotsScanned != null && outSlotsScanned.length > 0) {
-            outSlotsScanned[0] = scanned;
+            outSlotsScanned[0] = boundedReconcileScratch[1];
         }
         return requeued;
+    }
+
+    private void reDirtySlotFromTracker(int slot) {
+        transitionToDirty(slot, DIRTY_GEO);
     }
 
     /**
@@ -1515,6 +1498,7 @@ public final class WorldSectionResidencyTable {
         Arrays.fill(slotToDirtyIdx, -1);
         Arrays.fill(slotToHighPrioIdx, -1);
         radialIndex.reset();
+        retentionEvictedTracker.clear();
         size = 0;
         usedSlots = 0;
         dirtyCount = 0;
@@ -1640,6 +1624,9 @@ public final class WorldSectionResidencyTable {
         if (empty) {
             states[idx] = STATE_RESIDENT_EMPTY;
             gpuPresence[idx] = 0;
+            if ((lod & 0xFF) != 0) {
+                retentionEvictedTracker.add(idx);
+            }
         } else {
             states[idx] = STATE_RESIDENT;
             if (gpuPresence[idx] == 0) {
@@ -1672,6 +1659,11 @@ public final class WorldSectionResidencyTable {
             this.radialIndex = new RadialDirtyBucketIndex(capacity);
         } else {
             this.radialIndex.allocateSlotArrays(capacity);
+        }
+        if (this.retentionEvictedTracker == null) {
+            this.retentionEvictedTracker = new RetentionEvictedSlotTracker(capacity);
+        } else {
+            this.retentionEvictedTracker.allocate(capacity);
         }
         this.mask = capacity - 1;
         this.size = 0;
@@ -1777,6 +1769,8 @@ public final class WorldSectionResidencyTable {
             generations[slot] = oldGens[i];
             if (oldStates[i] == STATE_DIRTY) {
                 addDirtySlot(slot);
+            } else if (oldStates[i] == STATE_EMPTY && (oldLods[i] & 0xFF) != 0) {
+                retentionEvictedTracker.add(slot);
             }
             size++;
             usedSlots++;

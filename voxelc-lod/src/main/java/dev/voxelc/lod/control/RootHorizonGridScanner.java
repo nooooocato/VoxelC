@@ -1768,132 +1768,164 @@ public final class RootHorizonGridScanner {
             int y0 = cY0[rawIdx];
             int y1 = cY1[rawIdx];
             boolean rootIsResident = (fl & FallbackCandBuffer.FLAG_ROOT_RESIDENT) != 0;
-            boolean colHasL0 = mask.isColumnLiveLoaded(sx, sz);
-            int lastL2Ny = Integer.MIN_VALUE;
-            boolean lastL2Skip = false;
-            colTickets.clear();
-            for (int sy = y1 - 1; sy >= y0; sy--) {
-                if (colHasL0 && mask.isL0Known(sx, sy, sz)) {
-                    continue;
-                }
-                int l2Ny = sy >> 2;
-                if (l2Ny != lastL2Ny) {
-                    lastL2Ny = l2Ny;
-                    lastL2Skip =
-                            isCoveredByActiveSuperAncestorOrSplitL2(
-                                    sx,
-                                    sy,
-                                    sz,
-                                    rootShift,
-                                    cache,
-                                    uploadedKeySet,
-                                    hideSet,
-                                    retireSet);
-                    if (!lastL2Skip && rootIsResident && rootShift >= 2) {
-                        long l2Canonical = PackedNodeKey.fromSection(2, sx, sy, sz);
-                        if (dataSource.hasNodeData(l2Canonical, ResidencyTier.SUPER)
-                                || dataSource.isDataLoadPending(l2Canonical, ResidencyTier.SUPER)) {
-                            lastL2Skip = true;
-                        }
-                    }
-                }
-                if (lastL2Skip) {
-                    continue;
-                }
-                long secCanonical = PackedNodeKey.packLod0(sx, sy, sz);
-                long secTiered = PackedNodeKey.withTier(secCanonical, ResidencyTier.L1_2M);
-                if (cache.isResident(secTiered)
-                        || CutSetMaskSolver.containsKey(uploadedKeySet, secTiered)) {
-                    continue;
-                }
-                if (cache.isInQuarantine(secTiered)) {
-                    pendingWork[0] = true;
-                    if (outTruncated != null) {
-                        outTruncated[0] = true;
-                    }
-                    break;
-                }
-                if (!dataSource.hasNodeData(secCanonical, ResidencyTier.L1_2M)) {
-                    if (dataSource.isDataLoadPending(secCanonical, ResidencyTier.L1_2M)) {
-                        pendingWork[0] = true;
-                        if (outTruncated != null) {
-                            outTruncated[0] = true;
-                        }
-                        break;
-                    }
-                    continue;
-                }
-                colTickets.add(
-                        CutSetMaskSolver.buildNativeTicket(
-                                secCanonical,
-                                ResidencyTier.L1_2M,
-                                1,
-                                0,
-                                false,
-                                frameIndex,
-                                dataSource));
-            }
-            if (colTickets.isEmpty()) {
+            if (!collectFallbackColumnTickets(
+                    sx,
+                    sz,
+                    y0,
+                    y1,
+                    rootShift,
+                    rootIsResident,
+                    frameIndex,
+                    camera,
+                    mask,
+                    dataSource,
+                    cache,
+                    uploadedKeySet,
+                    hideSet,
+                    retireSet,
+                    pendingWork,
+                    outTruncated,
+                    colTickets)) {
                 continue;
             }
             if (colTickets.size() <= remaining) {
-                for (UploadTicket ticket : colTickets) {
-                    uploads.add(ticket);
-                    uploadedKeySet.add(ticket.tieredNodeKey());
-                    plannedUploads.add(
-                            new CutSetMaskSolver.PlannedUpload(
-                                    ticket,
-                                    PyramidResidencyCache.NO_PARENT,
-                                    PyramidResidencyCache.NodeResidencyState.ACTIVE,
-                                    false,
-                                    false,
-                                    false));
-                }
+                emitFallbackColumnTickets(
+                        colTickets, colTickets.size(), uploads, uploadedKeySet, plannedUploads);
                 remaining -= colTickets.size();
                 admittedColumns++;
                 if (remaining <= 0) {
-                    pendingWork[0] = true;
-                    if (outTruncated != null) {
-                        outTruncated[0] = true;
-                    }
-                    return 0;
+                    return markFallbackTruncated(pendingWork, outTruncated, 0);
                 }
             } else if (admittedColumns > 0) {
-                pendingWork[0] = true;
-                if (outTruncated != null) {
-                    outTruncated[0] = true;
-                }
                 // Stop scanning once a top-down column cannot fit atomically: never fall through to
                 // admit a smaller subterranean ny=-1 slice below an un-admitted ny=0 surface!
-                return remaining;
+                return markFallbackTruncated(pendingWork, outTruncated, remaining);
             } else if (remaining > 0) {
-                for (int i = 0; i < remaining; i++) {
-                    UploadTicket ticket = colTickets.get(i);
-                    uploads.add(ticket);
-                    uploadedKeySet.add(ticket.tieredNodeKey());
-                    plannedUploads.add(
-                            new CutSetMaskSolver.PlannedUpload(
-                                    ticket,
-                                    PyramidResidencyCache.NO_PARENT,
-                                    PyramidResidencyCache.NodeResidencyState.ACTIVE,
-                                    false,
-                                    false,
-                                    false));
-                }
-                pendingWork[0] = true;
-                if (outTruncated != null) {
-                    outTruncated[0] = true;
-                }
-                return 0;
+                emitFallbackColumnTickets(
+                        colTickets, remaining, uploads, uploadedKeySet, plannedUploads);
+                return markFallbackTruncated(pendingWork, outTruncated, 0);
             } else {
-                pendingWork[0] = true;
-                if (outTruncated != null) {
-                    outTruncated[0] = true;
-                }
-                return 0;
+                return markFallbackTruncated(pendingWork, outTruncated, 0);
             }
         }
         return remaining;
+    }
+
+    private static void emitFallbackColumnTickets(
+            List<UploadTicket> colTickets,
+            int count,
+            List<UploadTicket> uploads,
+            PrimitiveLongHashSet uploadedKeySet,
+            List<CutSetMaskSolver.PlannedUpload> plannedUploads) {
+        for (int i = 0; i < count; i++) {
+            UploadTicket ticket = colTickets.get(i);
+            uploads.add(ticket);
+            uploadedKeySet.add(ticket.tieredNodeKey());
+            plannedUploads.add(
+                    new CutSetMaskSolver.PlannedUpload(
+                            ticket,
+                            PyramidResidencyCache.NO_PARENT,
+                            PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                            false,
+                            false,
+                            false));
+        }
+    }
+
+    private static int markFallbackTruncated(
+            boolean[] pendingWork, boolean[] outTruncated, int remaining) {
+        pendingWork[0] = true;
+        if (outTruncated != null) {
+            outTruncated[0] = true;
+        }
+        return remaining;
+    }
+
+    private static boolean collectFallbackColumnTickets(
+            int sx,
+            int sz,
+            int y0,
+            int y1,
+            int rootShift,
+            boolean rootIsResident,
+            long frameIndex,
+            LodDesiredField.CameraFieldInput camera,
+            ColumnEmptyMaskView mask,
+            PyramidDataSource dataSource,
+            PyramidResidencyCache cache,
+            PrimitiveLongHashSet uploadedKeySet,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet retireSet,
+            boolean[] pendingWork,
+            boolean[] outTruncated,
+            List<UploadTicket> colTickets) {
+        if (rootShift >= 2
+                && CutSetUrgentSplitPlanner.hasActiveSuperInHorizontalColumn(
+                        sx,
+                        sz,
+                        camera.minSecY(),
+                        camera.maxSecY(),
+                        rootShift,
+                        cache,
+                        uploadedKeySet,
+                        hideSet,
+                        retireSet)) {
+            return false;
+        }
+        boolean colHasL0 = mask.isColumnLiveLoaded(sx, sz);
+        int lastL2Ny = Integer.MIN_VALUE;
+        boolean lastL2Skip = false;
+        colTickets.clear();
+        for (int sy = y1 - 1; sy >= y0; sy--) {
+            if (colHasL0 && mask.isL0Known(sx, sy, sz)) {
+                continue;
+            }
+            int l2Ny = sy >> 2;
+            if (l2Ny != lastL2Ny) {
+                lastL2Ny = l2Ny;
+                lastL2Skip =
+                        CutSetUrgentSplitPlanner.isCoveredByActiveSuperAncestorOrSplitL2(
+                                sx, sy, sz, rootShift, cache, uploadedKeySet, hideSet, retireSet);
+                if (!lastL2Skip && rootIsResident && rootShift >= 2) {
+                    long l2Canonical = PackedNodeKey.fromSection(2, sx, sy, sz);
+                    if (dataSource.hasNodeData(l2Canonical, ResidencyTier.SUPER)
+                            || dataSource.isDataLoadPending(l2Canonical, ResidencyTier.SUPER)) {
+                        lastL2Skip = true;
+                    }
+                }
+            }
+            if (lastL2Skip) {
+                continue;
+            }
+            long secCanonical = PackedNodeKey.packLod0(sx, sy, sz);
+            long secTiered = PackedNodeKey.withTier(secCanonical, ResidencyTier.L1_2M);
+            if (cache.isResident(secTiered)
+                    || CutSetMaskSolver.containsKey(uploadedKeySet, secTiered)) {
+                continue;
+            }
+            if (cache.isInQuarantine(secTiered)
+                    || (!dataSource.hasNodeData(secCanonical, ResidencyTier.L1_2M)
+                            && dataSource.isDataLoadPending(secCanonical, ResidencyTier.L1_2M))) {
+                pendingWork[0] = true;
+                if (outTruncated != null) {
+                    outTruncated[0] = true;
+                }
+                break;
+            }
+            if (!dataSource.hasNodeData(secCanonical, ResidencyTier.L1_2M)) {
+                continue;
+            }
+            colTickets.add(
+                    CutSetMaskSolver.buildNativeTicket(
+                            secCanonical,
+                            ResidencyTier.L1_2M,
+                            1,
+                            0,
+                            false,
+                            frameIndex,
+                            dataSource));
+        }
+        return !colTickets.isEmpty();
     }
 
     private static void appendMissingPriorityHandoffColumns(
@@ -1986,7 +2018,7 @@ public final class RootHorizonGridScanner {
                 for (int sy4 = y0 & ~3; sy4 < y1; sy4 += 4) {
                     int sliceY0 = Math.max(y0, sy4);
                     int sliceY1 = Math.min(y1, sy4 + 4);
-                    if (!isCoveredByActiveSuperAncestorOrSplitL2(
+                    if (!CutSetUrgentSplitPlanner.isCoveredByActiveSuperAncestorOrSplitL2(
                             bx,
                             sliceY0,
                             bz,
@@ -2034,41 +2066,5 @@ public final class RootHorizonGridScanner {
                 }
             }
         }
-    }
-
-    private static boolean isCoveredByActiveSuperAncestorOrSplitL2(
-            int sx,
-            int sy,
-            int sz,
-            int rootShift,
-            PyramidResidencyCache cache,
-            PrimitiveLongHashSet uploadedKeySet,
-            PrimitiveLongHashSet hideSet,
-            PrimitiveLongHashSet retireSet) {
-        for (int pShift = 2; pShift <= rootShift; pShift++) {
-            long ancTiered =
-                    PackedNodeKey.withTier(
-                            PackedNodeKey.fromSection(pShift, sx, sy, sz), ResidencyTier.SUPER);
-            if (CutSetMaskSolver.containsKey(retireSet, ancTiered)) {
-                continue;
-            }
-            if (CutSetMaskSolver.containsKey(uploadedKeySet, ancTiered)
-                    && !CutSetMaskSolver.containsKey(hideSet, ancTiered)) {
-                return true;
-            }
-            PyramidResidencyCache.NodeEntry anc = cache.entry(ancTiered);
-            if (anc == null) {
-                continue;
-            }
-            if (anc.state == PyramidResidencyCache.NodeResidencyState.ACTIVE
-                    && !CutSetMaskSolver.containsKey(hideSet, ancTiered)) {
-                return true;
-            }
-            if (pShift == 2
-                    && anc.state == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN) {
-                return true;
-            }
-        }
-        return false;
     }
 }

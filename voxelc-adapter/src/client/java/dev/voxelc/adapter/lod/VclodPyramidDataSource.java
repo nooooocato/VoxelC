@@ -38,6 +38,10 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
     private int lastLod1LoadRz = Integer.MIN_VALUE;
     private long lastLod1LoadGen = Long.MIN_VALUE;
     private Path lastLod1LoadDir;
+    private long lastEstLod1Key = Long.MIN_VALUE;
+    private long lastEstLod1Gen = Long.MIN_VALUE;
+    private Path lastEstLod1Dir;
+    private VclodCodec.RegionEntry lastEstLod1Entry;
 
     public VclodPyramidDataSource(VclodRegionDiskCache diskCache) {
         this.diskCache = Objects.requireNonNull(diskCache, "diskCache");
@@ -140,7 +144,7 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         long canonical = PackedNodeKey.stripTier(canonicalNodeKey);
         int shift = PackedNodeKey.nodeShift(canonical);
         if (shift == 0) {
-            VclodCodec.RegionEntry entry = diskCache.findSectionInRam(canonical, (byte) 1);
+            VclodCodec.RegionEntry entry = findEstimatedLod1Entry(canonical);
             return entry != null ? (entry.packedVoxelQuads().length >>> 1) : 0;
         }
         VclodV5Codec.PageNodeEntry entry = findSuperNodeEntry(canonical, false);
@@ -152,11 +156,25 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         long canonical = PackedNodeKey.stripTier(canonicalNodeKey);
         int shift = PackedNodeKey.nodeShift(canonical);
         if (shift == 0) {
-            VclodCodec.RegionEntry entry = diskCache.findSectionInRam(canonical, (byte) 1);
+            VclodCodec.RegionEntry entry = findEstimatedLod1Entry(canonical);
             return entry != null ? entry.macroCards16().length : 0;
         }
         VclodV5Codec.PageNodeEntry entry = findSuperNodeEntry(canonical, false);
         return entry != null ? entry.macroCards16().length : 0;
+    }
+
+    private VclodCodec.RegionEntry findEstimatedLod1Entry(long canonical) {
+        long gen = readableDataVersion();
+        Path dir = diskCache.activeCacheDir();
+        if (canonical == lastEstLod1Key && gen == lastEstLod1Gen && dir == lastEstLod1Dir) {
+            return lastEstLod1Entry;
+        }
+        VclodCodec.RegionEntry entry = diskCache.findSectionInRam(canonical, (byte) 1);
+        lastEstLod1Key = canonical;
+        lastEstLod1Gen = gen;
+        lastEstLod1Dir = dir;
+        lastEstLod1Entry = entry;
+        return entry;
     }
 
     @Override
@@ -293,11 +311,34 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
             return true;
         }
         long cellCanon = PackedNodeKey.stripTier(canonicalCellKey);
-        return ClipDerivedChildBuilder.hasClippedQuadsInColumn(
-                indexed.entry(),
-                indexed.exactCellMask4096(),
-                PackedNodeKey.originSectionX(cellCanon),
-                PackedNodeKey.originSectionZ(cellCanon));
+        int cellSx = PackedNodeKey.originSectionX(cellCanon);
+        int cellSz = PackedNodeKey.originSectionZ(cellCanon);
+        if (ClipDerivedChildBuilder.hasClippedQuadsInColumn(
+                indexed.entry(), indexed.exactCellMask4096(), cellSx, cellSz)) {
+            return true;
+        }
+        // Thin 1m surface lips in an upper L2 slice (e.g. oy=4 podzol at y=64) can quantize below
+        // the 4m cell boundary while the lower sibling slice (oy=0) still covers column (cellSx,
+        // cellSz); since column-atomic coarsening unhides all sibling ny slices together, check
+        // sibling ny slices in the same super-column before falsely blocking coarsening.
+        int nx = PackedNodeKey.nx(superCanon);
+        int nz = PackedNodeKey.nz(superCanon);
+        int curNy = PackedNodeKey.ny(superCanon);
+        int minSibNy = Math.floorDiv(-4, 1 << shift);
+        int maxSibNy = Math.floorDiv(20, 1 << shift);
+        for (int ny = minSibNy; ny <= maxSibNy; ny++) {
+            if (ny == curNy) {
+                continue;
+            }
+            VclodSuperNodePageCache.IndexedSuperNode sib =
+                    page.findIndexed(PackedNodeKey.pack(shift, nx, nz, ny));
+            if (sib != null
+                    && ClipDerivedChildBuilder.hasClippedQuadsInColumn(
+                            sib.entry(), sib.exactCellMask4096(), cellSx, cellSz)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override

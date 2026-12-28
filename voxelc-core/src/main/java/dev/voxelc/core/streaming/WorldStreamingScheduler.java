@@ -188,6 +188,11 @@ public final class WorldStreamingScheduler {
     private double lastReconcileCamZ = Double.NaN;
     private float lastReconcileR0 = Float.NaN;
     private int pendingReconcileTableSlots;
+    private double lastRetentionReconcileCamX = Double.NaN;
+    private double lastRetentionReconcileCamZ = Double.NaN;
+    private double prevRetentionSeenCamX = Double.NaN;
+    private double prevRetentionSeenCamZ = Double.NaN;
+    private boolean retentionReconcileMovedSinceRun;
     private final int[] reconcileScannedScratch = new int[1];
 
     public WorldStreamingScheduler() {
@@ -526,8 +531,34 @@ public final class WorldStreamingScheduler {
             double dz = camZ - lastReconcileCamZ;
             movedEnough = (dx * dx + dy * dy + dz * dz) >= 64.0;
         }
+        int retentionPromoted = 0;
+        if (residency.hasRetentionEvicted()) {
+            boolean movedFromPrev =
+                    Double.isNaN(prevRetentionSeenCamX)
+                            || camX != prevRetentionSeenCamX
+                            || camZ != prevRetentionSeenCamZ;
+            prevRetentionSeenCamX = camX;
+            prevRetentionSeenCamZ = camZ;
+            if (movedFromPrev) {
+                retentionReconcileMovedSinceRun = true;
+            }
+            boolean strideMoved = Double.isNaN(lastRetentionReconcileCamX);
+            if (!strideMoved) {
+                double rdx = camX - lastRetentionReconcileCamX;
+                double rdz = camZ - lastRetentionReconcileCamZ;
+                strideMoved = (rdx * rdx + rdz * rdz) >= 1.0;
+            }
+            boolean stopFlush = !movedFromPrev && retentionReconcileMovedSinceRun;
+            if (ringsChanged || strideMoved || stopFlush) {
+                lastRetentionReconcileCamX = camX;
+                lastRetentionReconcileCamZ = camZ;
+                retentionReconcileMovedSinceRun = false;
+                retentionPromoted = residency.reDirtyRetentionEvicted(lodReconcilePredicate);
+            }
+        }
         if (!ringsChanged && !movedEnough) {
-            return pendingReconcileTableSlots > 0 ? stepPendingLodReconcile() : 0;
+            return retentionPromoted
+                    + (pendingReconcileTableSlots > 0 ? stepPendingLodReconcile() : 0);
         }
         lastReconcileCamX = camX;
         lastReconcileCamY = camY;
@@ -535,11 +566,11 @@ public final class WorldStreamingScheduler {
         lastReconcileR0 = currentR0;
         if (residency.residentCount() <= FULL_RECONCILE_IMMEDIATE_RESIDENTS) {
             pendingReconcileTableSlots = 0;
-            return residency.reDirtyMismatchedLods(lodReconcilePredicate);
+            return retentionPromoted + residency.reDirtyMismatchedLods(lodReconcilePredicate);
         }
         pendingReconcileTableSlots =
                 Math.max(pendingReconcileTableSlots, residency.tableCapacity());
-        return stepPendingLodReconcile();
+        return retentionPromoted + stepPendingLodReconcile();
     }
 
     /**
@@ -723,6 +754,11 @@ public final class WorldStreamingScheduler {
         lastReconcileCamZ = Double.NaN;
         lastReconcileR0 = Float.NaN;
         pendingReconcileTableSlots = 0;
+        lastRetentionReconcileCamX = Double.NaN;
+        lastRetentionReconcileCamZ = Double.NaN;
+        prevRetentionSeenCamX = Double.NaN;
+        prevRetentionSeenCamZ = Double.NaN;
+        retentionReconcileMovedSinceRun = false;
         return residency.resetWorld();
     }
 

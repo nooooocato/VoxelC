@@ -58,9 +58,11 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     public static final long MAX_CLOSE_FLUSH_NANOS = 90_000_000L;
 
     /**
-     * Bounded clean {@code 8×8} LOD 1 quadrant RAM cache (~100–150 MiB max during infinite flight).
+     * Bounded clean {@code 8×8} LOD 1 quadrant RAM cache ({@code 64} {@code 256 m} pages; covers
+     * {@code 2560x1440} {@code r1} working sets without clean-RAM thrashing during stationary or
+     * moving convergence).
      */
-    public static final int MAX_CLEAN_RAM_REGIONS = 96;
+    public static final int MAX_CLEAN_RAM_REGIONS = 128;
 
     private static final long ASYNC_PARTIAL_PAGE_QUIET_SETTLE_NANOS = 1_500_000_000L;
     private static final long INBOX_POLL_INTERVAL_NANOS = 1_000_000_000L;
@@ -1088,6 +1090,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                     try {
                         if (!closing.get()) {
                             pageDecoder.loadPageIntoRam(scope, page, fullMultiLod);
+                            page.touchAccess(ramAccessClock.incrementAndGet());
                             trimCleanPagesIfNeeded(scope, page);
                             beaconScanDirty = true;
                         }

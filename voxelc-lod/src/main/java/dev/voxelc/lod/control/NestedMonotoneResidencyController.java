@@ -236,6 +236,7 @@ public final class NestedMonotoneResidencyController {
             outcomeRetryNeeded = true;
             rootScanner.invalidate();
             pacingState.invalidate();
+            pacingState.abortStagedUploader();
         } else {
             int flags =
                     commitPlanByUploadOutcomes(frameIndex, plan, applyResult, handoffRetireKeySet);
@@ -245,6 +246,7 @@ public final class NestedMonotoneResidencyController {
             if (rollbackExecuted) {
                 rootScanner.invalidate();
                 pacingState.invalidate();
+                pacingState.abortStagedUploader();
             } else if (outcomeRetryNeeded) {
                 rootScanner.invalidate();
                 pacingState.invalidate();
@@ -353,12 +355,14 @@ public final class NestedMonotoneResidencyController {
             long bounded = Math.min(ceiling, budgetNanos);
             pacingState.setSoftNonUrgentBudgetNanos(bounded);
             pacingState.setWarmStrictDeadlineEnabled(true);
+            pacingState.setExpandedSolveCeiling(teleportGrace);
             rootScanner.setFallbackTimeBudgetNanos(
                     Math.min(RootHorizonGridScanner.DEFAULT_FALLBACK_TIME_BUDGET_NANOS, bounded));
         } else {
             pacingState.setSoftNonUrgentBudgetNanos(
                     CutSetSolverPacingState.DEFAULT_SOFT_NON_URGENT_BUDGET_NANOS);
             pacingState.setWarmStrictDeadlineEnabled(false);
+            pacingState.setExpandedSolveCeiling(false);
             rootScanner.setFallbackTimeBudgetNanos(
                     RootHorizonGridScanner.DEFAULT_FALLBACK_TIME_BUDGET_NANOS);
         }
@@ -385,8 +389,26 @@ public final class NestedMonotoneResidencyController {
         for (long rk : plan.plannedRetires()) {
             cache.retireNode(rk, plan.retireReadyFrame());
         }
+        // 2.5. Previously hidden-staged column uploads committed atomically before final batch
+        List<CutSetMaskSolver.PlannedUpload> stagedCommits = plan.stagedCommitUploads();
+        for (int i = 0, n = stagedCommits.size(); i < n; i++) {
+            CutSetMaskSolver.PlannedUpload pu = stagedCommits.get(i);
+            cache.registerResident(
+                    pu.ticket(),
+                    pu.parentTieredKey(),
+                    pu.initialState(),
+                    pu.zoomBoosted(),
+                    pu.hiddenByL0());
+        }
+        if (!stagedCommits.isEmpty()) {
+            pacingState.stagedUploader.clearAfterCommit();
+        }
         // 3. Uploads (parents must precede children in plan order; mark hidden parents first)
         for (CutSetMaskSolver.PlannedUpload pu : plan.plannedUploads()) {
+            if (pu.preUploadOnly()) {
+                pacingState.stagedUploader.recordStagedUploaded(pu.ticket().tieredNodeKey());
+                continue;
+            }
             cache.registerResident(
                     pu.ticket(),
                     pu.parentTieredKey(),
@@ -455,12 +477,19 @@ public final class NestedMonotoneResidencyController {
         }
 
         List<CutSetMaskSolver.PlannedUpload> plannedUploads = plan.plannedUploads();
+        List<CutSetMaskSolver.PlannedUpload> stagedCommits = plan.stagedCommitUploads();
         int uploadCount = plannedUploads.size();
         PrimitiveLongLongMap newUploadParentMap =
-                new PrimitiveLongLongMap(Math.max(16, uploadCount * 2));
+                new PrimitiveLongLongMap(Math.max(16, (uploadCount + stagedCommits.size()) * 2));
+        for (int i = 0, n = stagedCommits.size(); i < n; i++) {
+            CutSetMaskSolver.PlannedUpload pu = stagedCommits.get(i);
+            if (!pu.ticket().replacesExistingSlot()) {
+                newUploadParentMap.put(pu.ticket().tieredNodeKey(), pu.parentTieredKey());
+            }
+        }
         for (int i = 0; i < uploadCount; i++) {
             CutSetMaskSolver.PlannedUpload pu = plannedUploads.get(i);
-            if (!pu.ticket().replacesExistingSlot()) {
+            if (!pu.ticket().replacesExistingSlot() && !pu.preUploadOnly()) {
                 newUploadParentMap.put(pu.ticket().tieredNodeKey(), pu.parentTieredKey());
             }
         }
@@ -469,10 +498,22 @@ public final class NestedMonotoneResidencyController {
         PrimitiveLongHashSet capacityFailedGroups = new PrimitiveLongHashSet(8);
         boolean sawFailedCap = applyResult.failedCapacityCount() > 0;
         boolean sawRetryNeeded = false;
+        boolean stagedPreBatchFailed = false;
 
         for (int i = 0; i < uploadCount; i++) {
             CutSetMaskSolver.PlannedUpload pu = plannedUploads.get(i);
             byte outcome = applyResult.outcomeAt(i);
+            if (pu.preUploadOnly()) {
+                if (outcome == HorizonArenaPort.ApplyResult.OUTCOME_FAILED_CAPACITY) {
+                    sawFailedCap = true;
+                    sawRetryNeeded = true;
+                    stagedPreBatchFailed = true;
+                } else if (outcome == HorizonArenaPort.ApplyResult.OUTCOME_MISSING_LRU) {
+                    sawRetryNeeded = true;
+                    stagedPreBatchFailed = true;
+                }
+                continue;
+            }
             if (pu.ticket().replacesExistingSlot()) {
                 if (outcome == HorizonArenaPort.ApplyResult.OUTCOME_UPLOADED) {
                     cache.registerResident(
@@ -510,10 +551,18 @@ public final class NestedMonotoneResidencyController {
         // entries).
         PrimitiveLongHashSet succeededUploadKeys =
                 handoffRetireKeySet != null
-                        ? new PrimitiveLongHashSet(Math.max(8, uploadCount * 2))
+                        ? new PrimitiveLongHashSet(
+                                Math.max(8, (uploadCount + stagedCommits.size()) * 2))
                         : null;
+        boolean anyStagedCommitFailed =
+                commitStagedUploadsOnOutcome(
+                        stagedCommits, newUploadParentMap, failedGroups, succeededUploadKeys);
         for (int i = 0; i < uploadCount; i++) {
             CutSetMaskSolver.PlannedUpload pu = plannedUploads.get(i);
+            if (pu.preUploadOnly()) {
+                recordPreUploadOutcome(pu, applyResult.outcomeAt(i), stagedPreBatchFailed);
+                continue;
+            }
             if (pu.ticket().replacesExistingSlot()) {
                 continue;
             }
@@ -572,10 +621,19 @@ public final class NestedMonotoneResidencyController {
         // parents.
         Set<Long> rollbackUnhides = new LinkedHashSet<>();
         Set<Long> rollbackRetires = new LinkedHashSet<>();
+        collectStagedRollbackRetires(
+                plannedUploads,
+                stagedCommits,
+                applyResult,
+                newUploadParentMap,
+                failedGroups,
+                stagedPreBatchFailed,
+                anyStagedCommitFailed,
+                rollbackRetires);
         if (!failedGroups.isEmpty()) {
             for (int i = 0; i < uploadCount; i++) {
                 CutSetMaskSolver.PlannedUpload pu = plannedUploads.get(i);
-                if (pu.ticket().replacesExistingSlot()) {
+                if (pu.ticket().replacesExistingSlot() || pu.preUploadOnly()) {
                     continue;
                 }
                 long gRoot = resolveGroupRoot(pu.ticket().tieredNodeKey(), newUploadParentMap);
@@ -644,6 +702,80 @@ public final class NestedMonotoneResidencyController {
         return flags;
     }
 
+    private boolean commitStagedUploadsOnOutcome(
+            List<CutSetMaskSolver.PlannedUpload> stagedCommits,
+            PrimitiveLongLongMap newUploadParentMap,
+            PrimitiveLongHashSet failedGroups,
+            PrimitiveLongHashSet succeededUploadKeys) {
+        boolean anyFailed = false;
+        for (int i = 0, n = stagedCommits.size(); i < n; i++) {
+            CutSetMaskSolver.PlannedUpload pu = stagedCommits.get(i);
+            long gRoot = resolveGroupRoot(pu.ticket().tieredNodeKey(), newUploadParentMap);
+            if (failedGroups.contains(gRoot)) {
+                anyFailed = true;
+                continue;
+            }
+            cache.registerResident(
+                    pu.ticket(),
+                    pu.parentTieredKey(),
+                    pu.initialState(),
+                    pu.zoomBoosted(),
+                    pu.hiddenByL0());
+            if (succeededUploadKeys != null) {
+                succeededUploadKeys.add(pu.ticket().tieredNodeKey());
+            }
+        }
+        if (!stagedCommits.isEmpty() && !anyFailed) {
+            pacingState.stagedUploader.clearAfterCommit();
+        }
+        return anyFailed;
+    }
+
+    private void recordPreUploadOutcome(
+            CutSetMaskSolver.PlannedUpload pu, byte outcome, boolean stagedPreBatchFailed) {
+        if (stagedPreBatchFailed) {
+            return;
+        }
+        if (outcome == HorizonArenaPort.ApplyResult.OUTCOME_UPLOADED) {
+            pacingState.stagedUploader.recordStagedUploaded(pu.ticket().tieredNodeKey());
+        } else if (outcome == HorizonArenaPort.ApplyResult.OUTCOME_EMPTY_GEOMETRY
+                || outcome == HorizonArenaPort.ApplyResult.OUTCOME_EMPTY_SHED) {
+            pacingState.stagedUploader.recordStagedEmpty(pu.ticket().tieredNodeKey());
+        }
+    }
+
+    private void collectStagedRollbackRetires(
+            List<CutSetMaskSolver.PlannedUpload> plannedUploads,
+            List<CutSetMaskSolver.PlannedUpload> stagedCommits,
+            HorizonArenaPort.ApplyResult applyResult,
+            PrimitiveLongLongMap newUploadParentMap,
+            PrimitiveLongHashSet failedGroups,
+            boolean stagedPreBatchFailed,
+            boolean anyStagedCommitFailed,
+            Set<Long> rollbackRetires) {
+        if (stagedPreBatchFailed) {
+            for (int i = 0, n = plannedUploads.size(); i < n; i++) {
+                CutSetMaskSolver.PlannedUpload pu = plannedUploads.get(i);
+                if (pu.preUploadOnly()
+                        && applyResult.outcomeAt(i)
+                                == HorizonArenaPort.ApplyResult.OUTCOME_UPLOADED) {
+                    rollbackRetires.add(pu.ticket().tieredNodeKey());
+                }
+            }
+            pacingState.stagedUploader.abortAndCollectRetires(rollbackRetires);
+        }
+        if (anyStagedCommitFailed) {
+            for (int i = 0, n = stagedCommits.size(); i < n; i++) {
+                CutSetMaskSolver.PlannedUpload pu = stagedCommits.get(i);
+                long gRoot = resolveGroupRoot(pu.ticket().tieredNodeKey(), newUploadParentMap);
+                if (failedGroups.contains(gRoot)) {
+                    rollbackRetires.add(pu.ticket().tieredNodeKey());
+                }
+            }
+            pacingState.stagedUploader.abortAndCollectRetires(rollbackRetires);
+        }
+    }
+
     private static long resolveGroupRoot(long key, PrimitiveLongLongMap newUploadParentMap) {
         long cur = key;
         for (int hops = 0; hops < 8; hops++) {
@@ -687,6 +819,12 @@ public final class NestedMonotoneResidencyController {
         // refinements.
         Set<Long> rollbackUnhides = new LinkedHashSet<>();
         Set<Long> rollbackRetires = new LinkedHashSet<>();
+        for (CutSetMaskSolver.PlannedUpload pu : plan.stagedCommitUploads()) {
+            rollbackRetires.add(pu.ticket().tieredNodeKey());
+        }
+        if (pacingState.stagedUploader.hasActiveStage() || !plan.stagedCommitUploads().isEmpty()) {
+            pacingState.stagedUploader.abortAndCollectRetires(rollbackRetires);
+        }
         for (CutSetMaskSolver.PlannedUpload pu : plan.plannedUploads()) {
             if (!pu.ticket().replacesExistingSlot()) {
                 rollbackRetires.add(pu.ticket().tieredNodeKey());

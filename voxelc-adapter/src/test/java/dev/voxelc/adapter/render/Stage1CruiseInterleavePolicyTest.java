@@ -778,4 +778,28 @@ final class Stage1CruiseInterleavePolicyTest {
                 cold45.isFastFlightHoldActive(),
                 "Sustained 45 m/s cold flight must arm fast-flight hold within ~730 ms");
     }
+
+    @Test
+    void slowFrameStationaryDrainEngagesOnlyBelow40FpsNeverOn120FpsCruiseOrDive() {
+        Stage1CruiseInterleavePolicy fastFps = new Stage1CruiseInterleavePolicy();
+        long t = 1_000_000_000L;
+        fastFps.updateHorizontalSpeed(0.0, 0.0, t);
+        for (int i = 0; i < 20; i++) {
+            fastFps.updateFrameDtSec(0.008);
+        }
+        assertFalse(fastFps.isSlowFramePacing());
+        assertFalse(fastFps.isSlowFrameStationaryDrain(false, 0.40, 0.0, 600));
+
+        Stage1CruiseInterleavePolicy slowFps = new Stage1CruiseInterleavePolicy();
+        slowFps.updateHorizontalSpeed(0.0, 0.0, t);
+        for (int i = 0; i < 20; i++) {
+            slowFps.updateFrameDtSec(0.050);
+        }
+        assertTrue(slowFps.isSlowFramePacing());
+        assertTrue(slowFps.isSlowFrameStationaryDrain(false, 0.40, 0.0, 600));
+        assertFalse(slowFps.isSlowFrameStationaryDrain(true, 0.40, 0.0, 600));
+        assertFalse(slowFps.isSlowFrameStationaryDrain(false, 0.40, 2.0, 600));
+        slowFps.updateAngularMotion(180.0f, t);
+        assertFalse(slowFps.isSlowFrameStationaryDrain(false, 0.40, 0.0, 600));
+    }
 }

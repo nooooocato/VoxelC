@@ -45,15 +45,24 @@ final class VclodCleanRamPageTrimmer {
             return 0;
         }
         candidates.sort((a, b) -> {
-            int da = Math.max(Math.abs(a.pageX - camPx), Math.abs(a.pageZ - camPz));
-            int db = Math.max(Math.abs(b.pageX - camPx), Math.abs(b.pageZ - camPz));
+            int ax = a.pageX - camPx;
+            int az = a.pageZ - camPz;
+            int bx = b.pageX - camPx;
+            int bz = b.pageZ - camPz;
+            int da = Math.max(Math.abs(ax), Math.abs(az));
+            int db = Math.max(Math.abs(bx), Math.abs(bz));
             boolean aFar = da > 4;
             boolean bFar = db > 4;
             if (aFar != bFar) {
                 return Boolean.compare(bFar, aFar);
             }
+            long d2a = (long) ax * ax + (long) az * az;
+            long d2b = (long) bx * bx + (long) bz * bz;
+            if (!aFar && d2a != d2b) {
+                return Long.compare(d2b, d2a);
+            }
             int lruCmp = Long.compare(a.lastAccessSeq(), b.lastAccessSeq());
-            return lruCmp != 0 ? lruCmp : Integer.compare(db, da);
+            return lruCmp != 0 ? lruCmp : Long.compare(d2b, d2a);
         });
         int evictedQuads = 0;
         for (int i = 0; i < candidates.size() && totalRamQuads > maxCleanRamRegions; i++) {

@@ -62,11 +62,21 @@ final class CutSetTreeQueries {
                     continue;
                 }
                 // Under normal operation (!vramPressure), never eagerly evict in-horizon fallback
-                // L1_2M
-                // roots before Phase 5/6 atomically commits their covering replacement super-node;
-                // pre-upload eviction into retireSet/quarantine poisons straddling L4(ny=0)
-                // handoffs.
-                if (distSq > fallbackMaxDistSq && vramPressure) {
+                // L1_2M roots before Phase 5/6 atomically commits their covering replacement
+                // super-node; retire out-of-range fallbacks under VRAM pressure or whenever another
+                // ny slice in the same horizontal column already has an ACTIVE L2/L3/L4 super-node.
+                if (distSq > fallbackMaxDistSq
+                        && (vramPressure
+                                || CutSetUrgentSplitPlanner.hasActiveSuperInHorizontalColumn(
+                                        PackedNodeKey.originSectionX(root.canonicalKey),
+                                        PackedNodeKey.originSectionZ(root.canonicalKey),
+                                        camera.minSecY(),
+                                        camera.maxSecY(),
+                                        rootShift,
+                                        cache,
+                                        null,
+                                        null,
+                                        retireSet))) {
                     if (evictRoots == null) {
                         evictRoots = new ArrayList<>(4);
                     }

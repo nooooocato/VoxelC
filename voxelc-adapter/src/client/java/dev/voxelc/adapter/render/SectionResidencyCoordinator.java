@@ -42,7 +42,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     private static final int HORIZON_UNLOAD_MARGIN_CHUNKS = 2;
     private static final double HARD_TELEPORT_DIST_SQ = 64.0 * 64.0;
     private static final long POST_TELEPORT_IMMEDIATE_SWEEP_FRAMES = 8L;
-    private static final long PERIODIC_RETENTION_SWEEP_INTERVAL_FRAMES = 20L;
+    private static final long PERIODIC_RETENTION_SWEEP_INTERVAL_FRAMES = 40L;
 
     /**
      * Callback notifying {@code CowSectionStreamDriver} when a resident {@code L0_LIVE} section is
@@ -558,7 +558,9 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             lastHorizonStepClipmapLodScale = camera.clipmapLodScale();
             if (!step.emittedDelta().isEmpty()) {
                 allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
-                sectionSortDirty = true;
+                if (!isPureHiddenPreUploadDelta(emitted)) {
+                    sectionSortDirty = true;
+                }
                 horizonConsecutiveQuietFrames = 0;
             } else if (step.hasPendingWork()) {
                 horizonConsecutiveQuietFrames = 0;
@@ -605,6 +607,31 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         lastObservedBaselineFovDeg = camera.baselineFovDeg();
         lastObservedLiveFovDeg = camera.liveFovDeg();
         return step;
+    }
+
+    private static boolean isPureHiddenPreUploadDelta(CutSetDelta delta) {
+        int n = delta.uploads().size();
+        if (n == 0
+                || delta.unhideCount() != 0
+                || delta.retireCount() != 0
+                || delta.hideCount() != n) {
+            return false;
+        }
+        long[] hides = delta.hideKeys();
+        for (int i = 0; i < n; i++) {
+            long uk = delta.uploads().get(i).tieredNodeKey();
+            boolean matched = false;
+            for (int j = 0; j < n; j++) {
+                if (hides[j] == uk) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) {
+                return false;
+            }
+        }
+        return true;
     }
 
     int horizonActiveNodeCount() {

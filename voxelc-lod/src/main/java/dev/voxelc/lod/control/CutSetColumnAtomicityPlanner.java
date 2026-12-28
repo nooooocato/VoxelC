@@ -2,6 +2,7 @@ package dev.voxelc.lod.control;
 
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.schema.layout.ResidencyTier;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -47,6 +48,62 @@ final class CutSetColumnAtomicityPlanner {
             List<CutSetMaskSolver.PlannedHide> plannedHides,
             PrimitiveLongHashSet retireSet,
             int[] stats) {
+        return admitNewInHorizonRootsAtomic(
+                candidates,
+                rootShift,
+                rootTier,
+                rootLod,
+                frameIndex,
+                camera,
+                radii,
+                mask,
+                dataSource,
+                cache,
+                null,
+                solveDeadlineNanos,
+                budget,
+                physicalBudget,
+                rootPending,
+                uploads,
+                plannedUploads,
+                new ArrayList<>(0),
+                plannedReparents,
+                plannedHandoffRetires,
+                uploadedKeySet,
+                hideSet,
+                unhideSet,
+                plannedHides,
+                retireSet,
+                stats);
+    }
+
+    static int admitNewInHorizonRootsAtomic(
+            List<RootHorizonGridScanner.RootCandidate> candidates,
+            int rootShift,
+            ResidencyTier rootTier,
+            int rootLod,
+            long frameIndex,
+            LodDesiredField.CameraFieldInput camera,
+            LodDesiredField.BaselineRingRadii radii,
+            ColumnEmptyMaskView mask,
+            PyramidDataSource dataSource,
+            PyramidResidencyCache cache,
+            CutSetSolverPacingState pacing,
+            long solveDeadlineNanos,
+            int budget,
+            int physicalBudget,
+            boolean[] rootPending,
+            List<UploadTicket> uploads,
+            List<CutSetMaskSolver.PlannedUpload> plannedUploads,
+            List<CutSetMaskSolver.PlannedUpload> stagedCommitUploads,
+            List<CutSetMaskSolver.PlannedReparent> plannedReparents,
+            List<CutSetMaskSolver.PlannedHandoffRetire> plannedHandoffRetires,
+            PrimitiveLongHashSet uploadedKeySet,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
+            List<CutSetMaskSolver.PlannedHide> plannedHides,
+            PrimitiveLongHashSet retireSet,
+            int[] stats) {
         if (candidates.isEmpty()) {
             return budget;
         }
@@ -62,16 +119,46 @@ final class CutSetColumnAtomicityPlanner {
                                                 rootShift,
                                                 PackedNodeKey.nx(c.canonicalKey()),
                                                 PackedNodeKey.nz(c.canonicalKey())));
+        StagedAtomicColumnUploader stagedUploader =
+                (solveDeadlineNanos > 0L && pacing != null) ? pacing.stagedUploader : null;
+        int warmStageCap =
+                StagedAtomicColumnUploader.warmStageUploadCap(solveDeadlineNanos, pacing);
+        if (stagedUploader != null && stagedUploader.isRootStageActive() && colGroups.size() > 1) {
+            for (int i = 1, n = colGroups.size(); i < n; i++) {
+                RootHorizonGridScanner.RootCandidate sample = colGroups.get(i).get(0);
+                long ck =
+                        PackedNodeKey.columnKey(
+                                rootShift,
+                                PackedNodeKey.nx(sample.canonicalKey()),
+                                PackedNodeKey.nz(sample.canonicalKey()));
+                if (stagedUploader.isActiveRootStage(ck)) {
+                    List<List<RootHorizonGridScanner.RootCandidate>> reordered =
+                            new ArrayList<>(colGroups.size());
+                    reordered.add(colGroups.get(i));
+                    for (int j = 0; j < n; j++) {
+                        if (j != i) {
+                            reordered.add(colGroups.get(j));
+                        }
+                    }
+                    colGroups = reordered;
+                    break;
+                }
+            }
+        }
 
         int remaining = budget;
         int remPhysical = physicalBudget;
         int colsProbed = 0;
         int admittedCols = 0;
         for (int g = 0, gn = colGroups.size(); g < gn; g++) {
+            int warmFrameRoom =
+                    warmStageCap < Integer.MAX_VALUE
+                            ? Math.max(0, warmStageCap - uploads.size())
+                            : Integer.MAX_VALUE;
             if (remPhysical <= 0
+                    || warmFrameRoom <= 0
                     || (solveDeadlineNanos > 0L
-                            && colsProbed >= 4
-                            && (colsProbed & 3) == 0
+                            && colsProbed >= 1
                             && System.nanoTime() >= solveDeadlineNanos)) {
                 rootPending[0] = true;
                 break;
@@ -92,6 +179,14 @@ final class CutSetColumnAtomicityPlanner {
             int colSize = colCands.size();
             boolean pureSkeleton = true;
             boolean canAllDirectCoarse = true;
+            boolean colHasAnyFallback =
+                    rootShift >= 2
+                            && CutSetUrgentSplitPlanner.hasFallbackRootInColumn(
+                                    colCands.get(0).canonicalKey(),
+                                    rootShift,
+                                    camera,
+                                    cache,
+                                    retireSet);
             int noneCount = 0;
             for (int i = 0; i < colSize; i++) {
                 RootHorizonGridScanner.RootCandidate c = colCands.get(i);
@@ -116,7 +211,9 @@ final class CutSetColumnAtomicityPlanner {
 
             if (pureSkeleton || canAllDirectCoarse) {
                 boolean allowFirstWholeColumn = admittedCols == 0 && remaining > 0;
-                if (colSize > remPhysical || (colSize > remaining && !allowFirstWholeColumn)) {
+                if (colSize > remPhysical
+                        || colSize > warmFrameRoom
+                        || (colSize > remaining && !allowFirstWholeColumn)) {
                     rootPending[0] = true;
                     continue;
                 }
@@ -126,6 +223,8 @@ final class CutSetColumnAtomicityPlanner {
                         rootTier,
                         rootLod,
                         frameIndex,
+                        camera,
+                        colHasAnyFallback,
                         dataSource,
                         cache,
                         uploads,
@@ -148,6 +247,7 @@ final class CutSetColumnAtomicityPlanner {
                 continue;
             }
             boolean[] anyMissingIntermediateSuper = {false};
+            boolean[] stagedBatchEmitted = {false};
             int used =
                     CutSetFallbackHandoffPlanner.admitColumnAtomicBootstrapSplit(
                             colCands,
@@ -161,9 +261,13 @@ final class CutSetColumnAtomicityPlanner {
                             dataSource,
                             cache,
                             remPhysical,
+                            warmFrameRoom,
+                            stagedUploader,
                             anyMissingIntermediateSuper,
+                            stagedBatchEmitted,
                             uploads,
                             plannedUploads,
+                            stagedCommitUploads,
                             plannedReparents,
                             plannedHandoffRetires,
                             uploadedKeySet,
@@ -172,6 +276,12 @@ final class CutSetColumnAtomicityPlanner {
                             plannedHides,
                             retireSet,
                             stats);
+            if (stagedBatchEmitted[0]) {
+                remaining = Math.max(0, remaining - used);
+                remPhysical = Math.max(0, remPhysical - used);
+                rootPending[0] = true;
+                break;
+            }
             if (used > 0) {
                 remaining = Math.max(0, remaining - used);
                 remPhysical = Math.max(0, remPhysical - used);
@@ -179,6 +289,7 @@ final class CutSetColumnAtomicityPlanner {
             } else if (anyMissingIntermediateSuper[0]
                     && canWholeColumnFallbackDirectCoarse(colCands, cache, dataSource, retireSet)
                     && colSize <= remPhysical
+                    && colSize <= warmFrameRoom
                     && (colSize <= remaining || (admittedCols == 0 && remaining > 0))) {
                 commitWholeColumnActiveRoot(
                         colCands,
@@ -186,6 +297,8 @@ final class CutSetColumnAtomicityPlanner {
                         rootTier,
                         rootLod,
                         frameIndex,
+                        camera,
+                        colHasAnyFallback,
                         dataSource,
                         cache,
                         uploads,
@@ -231,6 +344,8 @@ final class CutSetColumnAtomicityPlanner {
             ResidencyTier rootTier,
             int rootLod,
             long frameIndex,
+            LodDesiredField.CameraFieldInput camera,
+            boolean retireOtherNyFallbacks,
             PyramidDataSource dataSource,
             PyramidResidencyCache cache,
             List<UploadTicket> uploads,
@@ -277,6 +392,24 @@ final class CutSetColumnAtomicityPlanner {
                                 false,
                                 false));
             }
+        }
+        if (retireOtherNyFallbacks && !colCands.isEmpty() && rootShift >= 2) {
+            PrimitiveLongList colFallbacks = new PrimitiveLongList();
+            CutSetUrgentSplitPlanner.collectFallbackRootsInColumn(
+                    colCands.get(0).canonicalKey(),
+                    rootShift,
+                    camera,
+                    cache,
+                    retireSet,
+                    colFallbacks);
+            CutSetFallbackHandoffPlanner.stageConditionalHandoffRetires(
+                    colFallbacks,
+                    colCands.get(0).tieredKey(),
+                    plannedHandoffRetires,
+                    retireSet,
+                    hideSet,
+                    unhideSet,
+                    plannedHides);
         }
     }
 
@@ -649,9 +782,7 @@ final class CutSetColumnAtomicityPlanner {
     private static boolean containsCoarsenMember(
             List<CutSetMaskSolver.CoarsenCandidate> members, long tieredKey) {
         for (int i = 0, n = members.size(); i < n; i++) {
-            if (members.get(i).parent().tieredKey == tieredKey) {
-                return true;
-            }
+            if (members.get(i).parent().tieredKey == tieredKey) return true;
         }
         return false;
     }
@@ -659,9 +790,7 @@ final class CutSetColumnAtomicityPlanner {
     private static boolean containsRefineMember(
             List<CutSetMaskSolver.RefineCandidate> members, long tieredKey) {
         for (int i = 0, n = members.size(); i < n; i++) {
-            if (members.get(i).node().tieredKey == tieredKey) {
-                return true;
-            }
+            if (members.get(i).node().tieredKey == tieredKey) return true;
         }
         return false;
     }

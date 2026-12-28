@@ -1007,11 +1007,7 @@ public final class WorldStreamingStage1Coordinator {
                         effectiveTerrainPending,
                         0);
         boolean coldFastBacklog = regime == Stage1CruiseInterleavePolicy.Stage1Regime.CATCHUP_BURST;
-        boolean heavyStationary =
-                stationaryDirtyDrain
-                        && (cruiseInterleavePolicy.isSlowFramePacing()
-                                || l0DirtyCount >= 256
-                                || cruiseInterleavePolicy.isStationaryHeavyDrainLatched());
+        boolean heavyStationary = stationaryDirtyDrain;
         boolean snapUploadBurst = coldFastBacklog || stationaryDirtyDrain;
         activeStage1StartNanos = stage1StartNanos;
         long stage1Deadline =

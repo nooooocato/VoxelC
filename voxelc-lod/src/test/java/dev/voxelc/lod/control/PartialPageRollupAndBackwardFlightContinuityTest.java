@@ -709,10 +709,11 @@ final class PartialPageRollupAndBackwardFlightContinuityTest {
                 "Exhausting warm budget before deferred fallback must NOT wipe hasCleanScan and livelock scanGrid");
 
         // Restore realistic warm budget (10 ms) and confirm L4(32,0) refines and settles to
-        // hasPendingWork()==false.
+        // hasPendingWork()==false (256 fallback cols at 80 us/frame cold-JIT floor needs >=16
+        // frames).
         controller.setFrameSolveBudgetNanos(10_000_000L, false);
         NestedMonotoneResidencyController.StepResult last = null;
-        for (long f = 8; f <= 20; f++) {
+        for (long f = 8; f <= 40; f++) {
             last = controller.stepFrame(f, cam, mask, ds);
         }
         long page2L4Tk =

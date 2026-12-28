@@ -462,10 +462,6 @@ final class Stage1CruiseInterleavePolicy {
         return isSlowFramePacing() || stationaryHeavyDrainLatched;
     }
 
-    boolean isStationaryHeavyDrainLatched() {
-        return stationaryHeavyDrainLatched;
-    }
-
     /**
      * Tracks vertical Y motion so vertical dives (e.g. Leg C Y=400->110) stay interleaved rather
      * than triggering stationary settle bypass.

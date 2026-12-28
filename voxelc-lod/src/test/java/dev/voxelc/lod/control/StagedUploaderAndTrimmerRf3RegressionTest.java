@@ -1986,4 +1986,230 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
                 failedGroups.contains(l2ZeroTiered),
                 "Failure on L2(ny=1) under L3 MUST propagate down to lockstep sibling L2(ny=0)");
     }
+
+    @Test
+    void stagedEmptyActiveKeyPromotedToDormantHiddenIsEvictedFromStagedEmptyKeys() {
+        StagedAtomicColumnUploader uploader = new StagedAtomicColumnUploader();
+        long colKey = PackedNodeKey.columnKey(2, 0, 0);
+        long l2A = PackedNodeKey.withTier(PackedNodeKey.pack(2, 0, 0, 0), ResidencyTier.SUPER);
+        long l2B = PackedNodeKey.withTier(PackedNodeKey.pack(2, 0, 0, 1), ResidencyTier.SUPER);
+        long l1UnderA0 =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(0, 0, 0, 0), ResidencyTier.L1_2M);
+        long l1UnderA1 =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(0, 1, 0, 0), ResidencyTier.L1_2M);
+
+        CutSetMaskSolver.PlannedUpload activeA =
+                new CutSetMaskSolver.PlannedUpload(
+                        ticket(l2A, 2, 2),
+                        PyramidResidencyCache.NO_PARENT,
+                        PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                        false,
+                        false,
+                        false);
+        CutSetMaskSolver.PlannedUpload activeB =
+                new CutSetMaskSolver.PlannedUpload(
+                        ticket(l2B, 2, 2),
+                        PyramidResidencyCache.NO_PARENT,
+                        PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                        false,
+                        false,
+                        false);
+
+        List<UploadTicket> outU = new ArrayList<>();
+        List<CutSetMaskSolver.PlannedUpload> outP = new ArrayList<>();
+        List<CutSetMaskSolver.PlannedUpload> outSC = new ArrayList<>();
+        PrimitiveLongHashSet upSet = new PrimitiveLongHashSet(8);
+        PrimitiveLongHashSet hideSet = new PrimitiveLongHashSet(8);
+        PrimitiveLongHashSet unhideSet = new PrimitiveLongHashSet(8);
+        PrimitiveLongHashSet retireSet = new PrimitiveLongHashSet(8);
+
+        // Batch 1: L2_A is pre-uploaded as ACTIVE and returns OUTCOME_EMPTY_SHED -> stagedEmptyKeys
+        assertEquals(
+                StagedAtomicColumnUploader.StageDecision.STAGED_BATCH_EMITTED,
+                uploader.planOrStageColumn(
+                        true,
+                        colKey,
+                        1L,
+                        1,
+                        List.of(activeA, activeB),
+                        outU,
+                        outP,
+                        outSC,
+                        upSet,
+                        hideSet,
+                        unhideSet,
+                        retireSet));
+        uploader.recordStagedEmpty(l2A);
+
+        // Batch 2 (resume): mid-staging L0 arrives inside L2_A, promoting L2_A to DORMANT_HIDDEN
+        // parent of L1 children. L2_A MUST be evicted from stagedEmptyKeys rather than skipped
+        // silently while committing its L1 children.
+        CutSetMaskSolver.PlannedUpload dormantA =
+                new CutSetMaskSolver.PlannedUpload(
+                        ticket(l2A, 2, 2),
+                        PyramidResidencyCache.NO_PARENT,
+                        PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                        false,
+                        false,
+                        false);
+        CutSetMaskSolver.PlannedUpload child0 =
+                new CutSetMaskSolver.PlannedUpload(
+                        ticket(l1UnderA0, 1, 0),
+                        l2A,
+                        PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                        false,
+                        false,
+                        false);
+        CutSetMaskSolver.PlannedUpload child1 =
+                new CutSetMaskSolver.PlannedUpload(
+                        ticket(l1UnderA1, 1, 0),
+                        l2A,
+                        PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                        false,
+                        false,
+                        false);
+
+        // Sub-case 1: another staged batch (cap=1) must re-emit dormantA as preUploadOnly so
+        // NestedMonotoneResidencyController catches OUTCOME_EMPTY_SHED and aborts.
+        outU.clear();
+        outP.clear();
+        outSC.clear();
+        upSet.clear();
+        hideSet.clear();
+        assertEquals(
+                StagedAtomicColumnUploader.StageDecision.STAGED_BATCH_EMITTED,
+                uploader.planOrStageColumn(
+                        true,
+                        colKey,
+                        2L,
+                        1,
+                        List.of(dormantA, child0, child1),
+                        outU,
+                        outP,
+                        outSC,
+                        upSet,
+                        hideSet,
+                        unhideSet,
+                        retireSet));
+        assertTrue(
+                upSet.contains(l2A),
+                "DORMANT_HIDDEN parent previously in stagedEmptyKeys must be re-emitted on resume");
+
+        // Sub-case 2: COMMIT_NOW (cap=16) must also emit dormantA rather than skipping it.
+        uploader.recordStagedEmpty(l2A);
+        outU.clear();
+        outP.clear();
+        outSC.clear();
+        upSet.clear();
+        hideSet.clear();
+        assertEquals(
+                StagedAtomicColumnUploader.StageDecision.COMMIT_NOW,
+                uploader.planOrStageColumn(
+                        true,
+                        colKey,
+                        3L,
+                        16,
+                        List.of(dormantA, child0, child1),
+                        outU,
+                        outP,
+                        outSC,
+                        upSet,
+                        hideSet,
+                        unhideSet,
+                        retireSet));
+        assertTrue(
+                upSet.contains(l2A),
+                "DORMANT_HIDDEN parent previously in stagedEmptyKeys must be emitted on"
+                        + " COMMIT_NOW so children never register under a missing parent");
+    }
+
+    @Test
+    void propagateColumnFailuresConvergesReverseOrderedL4L3L2Chain() {
+        long l4Root = PackedNodeKey.withTier(PackedNodeKey.pack(4, 0, 0, 0), ResidencyTier.SUPER);
+        long l3Q0Ny0 = PackedNodeKey.withTier(PackedNodeKey.pack(3, 0, 0, 0), ResidencyTier.SUPER);
+        long l3Q0Ny1 = PackedNodeKey.withTier(PackedNodeKey.pack(3, 0, 0, 1), ResidencyTier.SUPER);
+        long l3Q1Ny0 = PackedNodeKey.withTier(PackedNodeKey.pack(3, 1, 0, 0), ResidencyTier.SUPER);
+        long l3Q1Ny1 = PackedNodeKey.withTier(PackedNodeKey.pack(3, 1, 0, 1), ResidencyTier.SUPER);
+        long l2Q0Old = PackedNodeKey.withTier(PackedNodeKey.pack(2, 0, 0, 0), ResidencyTier.SUPER);
+        long l2Q0New = PackedNodeKey.withTier(PackedNodeKey.pack(2, 0, 0, 1), ResidencyTier.SUPER);
+        long l2Q1Old = PackedNodeKey.withTier(PackedNodeKey.pack(2, 2, 0, 0), ResidencyTier.SUPER);
+        long l2Q1New = PackedNodeKey.withTier(PackedNodeKey.pack(2, 2, 0, 1), ResidencyTier.SUPER);
+        long l1Q0Old =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(0, 0, 0, 0), ResidencyTier.L1_2M);
+        long l1Q1Old =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(0, 8, 0, 0), ResidencyTier.L1_2M);
+
+        PrimitiveLongLongMap parentMap = new PrimitiveLongLongMap(16);
+        parentMap.put(l3Q0Ny1, l4Root);
+        parentMap.put(l3Q1Ny1, l4Root);
+        parentMap.put(l2Q0New, l3Q0Ny0);
+        parentMap.put(l2Q1New, l3Q1Ny0);
+        parentMap.put(l1Q0Old, l2Q0Old);
+        parentMap.put(l1Q1Old, l2Q1Old);
+
+        // Deliberately reverse-ordered list requiring >2 fixpoint passes to propagate
+        // L2_Q1 -> L3_Q1 -> L4 -> L3_Q0 -> L2_Q0.
+        List<CutSetMaskSolver.PlannedUpload> planned =
+                List.of(
+                        new CutSetMaskSolver.PlannedUpload(
+                                ticket(l1Q0Old, 1, 0),
+                                l2Q0Old,
+                                PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                                false,
+                                false,
+                                true),
+                        new CutSetMaskSolver.PlannedUpload(
+                                ticket(l2Q0New, 2, 2),
+                                l3Q0Ny0,
+                                PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                                false,
+                                false,
+                                true),
+                        new CutSetMaskSolver.PlannedUpload(
+                                ticket(l3Q0Ny1, 3, 3),
+                                l4Root,
+                                PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                                false,
+                                false,
+                                true),
+                        new CutSetMaskSolver.PlannedUpload(
+                                ticket(l3Q1Ny1, 3, 3),
+                                l4Root,
+                                PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                                false,
+                                false,
+                                true),
+                        new CutSetMaskSolver.PlannedUpload(
+                                ticket(l2Q1New, 2, 2),
+                                l3Q1Ny0,
+                                PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                                false,
+                                false,
+                                true),
+                        new CutSetMaskSolver.PlannedUpload(
+                                ticket(l1Q1Old, 1, 0),
+                                l2Q1Old,
+                                PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                                false,
+                                false,
+                                true));
+
+        PrimitiveLongHashSet failedGroups = new PrimitiveLongHashSet(8);
+        failedGroups.add(l2Q1Old);
+        PrimitiveLongHashSet capFailed = new PrimitiveLongHashSet(8);
+        capFailed.add(l2Q1Old);
+
+        StagedAtomicColumnUploader.propagateColumnFailures(
+                List.of(), planned, List.of(), List.of(), parentMap, failedGroups, capFailed);
+
+        assertTrue(failedGroups.contains(l3Q1Ny0), "Hop 1: L3_Q1 must fail");
+        assertTrue(failedGroups.contains(l4Root), "Hop 2: L4 root must fail");
+        assertTrue(failedGroups.contains(l3Q0Ny0), "Hop 3: L3_Q0 must fail");
+        assertTrue(
+                failedGroups.contains(l2Q0Old),
+                "Hop 4: reverse-ordered L4->L3->L2 fixpoint MUST propagate failure to L2_Q0");
+        assertTrue(
+                capFailed.contains(l2Q0Old),
+                "Capacity failure must also reach L2_Q0 across full reverse-ordered L4 chain");
+    }
 }

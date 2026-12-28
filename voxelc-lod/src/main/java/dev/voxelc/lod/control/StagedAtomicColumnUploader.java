@@ -328,6 +328,14 @@ final class StagedAtomicColumnUploader {
                         && activeColumnGroupKey == columnGroupKey;
 
         int total = groupPlanned.size();
+        if (resumingThisColumn && !stagedEmptyKeys.isEmpty()) {
+            for (int i = 0; i < total; i++) {
+                CutSetMaskSolver.PlannedUpload pu = groupPlanned.get(i);
+                if (pu.initialState() == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN) {
+                    stagedEmptyKeys.remove(pu.ticket().tieredNodeKey());
+                }
+            }
+        }
         int remainingUnstaged = 0;
         for (int i = 0; i < total; i++) {
             long key = groupPlanned.get(i).ticket().tieredNodeKey();
@@ -487,7 +495,7 @@ final class StagedAtomicColumnUploader {
         if (failedCols == null || failedCols.isEmpty()) {
             return;
         }
-        for (int pass = 0; pass < 2; pass++) {
+        for (int pass = 0; pass < 8; pass++) {
             boolean expanded = false;
             for (int i = 0, n = stagedCommits.size(); i < n; i++) {
                 expanded |=

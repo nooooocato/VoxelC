@@ -395,6 +395,14 @@ final class CutSetUrgentSplitPlanner {
                         continue;
                     }
                     long childTiered = PackedNodeKey.withTier(childCanonical, childTier);
+                    boolean forceSplit =
+                            childShift > 0
+                                    && subForcedSplitCols != null
+                                    && subForcedSplitCols.contains(
+                                            PackedNodeKey.columnKey(
+                                                    childShift,
+                                                    PackedNodeKey.nx(childCanonical),
+                                                    PackedNodeKey.nz(childCanonical)));
                     if (cache.isResident(childTiered) && !retireSet.contains(childTiered)) {
                         if (childShift == 0) {
                             PyramidResidencyCache.NodeEntry existingL1 = cache.entry(childTiered);
@@ -404,6 +412,48 @@ final class CutSetUrgentSplitPlanner {
                                 colReparents.add(
                                         new CutSetMaskSolver.PlannedReparent(
                                                 childTiered, parent.tieredKey));
+                            }
+                        } else if (forceSplit) {
+                            PyramidResidencyCache.NodeEntry existingSuper =
+                                    cache.entry(childTiered);
+                            if (existingSuper != null
+                                    && existingSuper.state
+                                            == PyramidResidencyCache.NodeResidencyState.ACTIVE
+                                    && existingSuper.childCount == 0) {
+                                colHides.add(childTiered);
+                                boolean ok =
+                                        CutSetFallbackHandoffPlanner
+                                                .collectRecursiveSplitForBootstrap(
+                                                        childTiered,
+                                                        childCanonical,
+                                                        childShift,
+                                                        existingSuper.lodLevel,
+                                                        frameIndex,
+                                                        camera,
+                                                        radii,
+                                                        cache,
+                                                        mask,
+                                                        dataSource,
+                                                        colBudget,
+                                                        false,
+                                                        true,
+                                                        colUploads,
+                                                        colPlanned,
+                                                        colHides,
+                                                        colReparents,
+                                                        colFallbackRetires,
+                                                        colHandoffRetires,
+                                                        uploadedKeySet,
+                                                        retireSet,
+                                                        colDerived,
+                                                        null,
+                                                        null,
+                                                        null,
+                                                        subForcedSplitCols);
+                                if (!ok || colUploads.size() > colBudget) {
+                                    colComplete = false;
+                                    break;
+                                }
                             }
                         }
                         continue;
@@ -416,14 +466,6 @@ final class CutSetUrgentSplitPlanner {
                         colComplete = false;
                         break;
                     }
-                    boolean forceSplit =
-                            childShift > 0
-                                    && subForcedSplitCols != null
-                                    && subForcedSplitCols.contains(
-                                            PackedNodeKey.columnKey(
-                                                    childShift,
-                                                    PackedNodeKey.nx(childCanonical),
-                                                    PackedNodeKey.nz(childCanonical)));
                     if (childShift > 0
                             && !forceSplit
                             && hasFallback

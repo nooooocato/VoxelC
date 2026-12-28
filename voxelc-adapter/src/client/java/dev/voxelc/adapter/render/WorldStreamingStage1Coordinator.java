@@ -983,11 +983,14 @@ public final class WorldStreamingStage1Coordinator {
                         hasHighPrioDirty,
                         stationaryL0Catchup || heavyColdSurfaceStorm,
                         0);
+        boolean stationaryDirtyDrain =
+                cruiseInterleavePolicy.isSlowFrameStationaryDrain(
+                        streamingFrozen, maxArenaUtil, horizSpeedMps, l0DirtyCount);
         int effectiveTerrainPending =
                 (stationaryL0Catchup || heavyColdSurfaceStorm)
                         ? (Stage1CruiseInterleavePolicy.COLD_TERRAIN_PENDING_BYPASS_THRESHOLD
                                 + unrenderedSurfaceCount)
-                        : (l0DirtyCount > 0 ? 1 : 0);
+                        : (stationaryDirtyDrain ? 1 : 0);
         Stage1CruiseInterleavePolicy.PhasePlan phasePlan =
                 cruiseInterleavePolicy.selectPhase(
                         frameIndex,
@@ -1002,10 +1005,10 @@ public final class WorldStreamingStage1Coordinator {
                         effectiveTerrainPending,
                         0);
         boolean coldFastBacklog = regime == Stage1CruiseInterleavePolicy.Stage1Regime.CATCHUP_BURST;
-        boolean stationaryDirtyDrain =
-                cruiseInterleavePolicy.isSlowFrameStationaryDrain(
-                        streamingFrozen, maxArenaUtil, horizSpeedMps, l0DirtyCount);
-        boolean heavyStationary = stationaryDirtyDrain && l0DirtyCount >= 256;
+        boolean heavyStationary =
+                stationaryDirtyDrain
+                        && (l0DirtyCount >= 256
+                                || cruiseInterleavePolicy.isStationaryHeavyDrainLatched());
         boolean snapUploadBurst = coldFastBacklog || stationaryDirtyDrain;
         activeStage1StartNanos = stage1StartNanos;
         long stage1Deadline =

@@ -380,7 +380,8 @@ public final class CutSetMaskSolver {
                     frameIndex,
                     directive.admissionPaused() || directive.targetRetireSlots() > 0,
                     pacing.cruiseSolverPhase(),
-                    retireSet);
+                    retireSet,
+                    cache);
         }
 
         // Phase 2: Immediate L0 & l0CpuEmptyMask precedence reconciliation (0 B hides/unhides)
@@ -647,12 +648,19 @@ public final class CutSetMaskSolver {
 
         if (pacing != null) {
             pacing.stagedUploader.finishSolveFrame(
-                    frameIndex, pacing.cruiseSolverPhase(), retireSet);
+                    frameIndex, pacing.cruiseSolverPhase(), retireSet, cache);
         }
         CutSetCowReplacementPlanner.pruneUploadsUnderRetiredAncestors(
-                uploads, plannedUploads, plannedReparents, hideSet, plannedHides, retireSet);
+                uploads,
+                plannedUploads,
+                stagedCommitUploads,
+                plannedReparents,
+                hideSet,
+                unhideSet,
+                plannedHides,
+                retireSet);
         CutSetCowReplacementPlanner.pruneOrphanedHandoffRetires(
-                uploads, plannedHandoffRetires, retireSet);
+                uploads, stagedCommitUploads, plannedHandoffRetires, retireSet);
 
         long[] hideKeys = hideSet.toArray();
         long[] unhideKeys = unhideSet.toArray();
@@ -1493,14 +1501,24 @@ public final class CutSetMaskSolver {
         int warmStageCap =
                 StagedAtomicColumnUploader.warmStageUploadCap(solveDeadlineNanos, pacing);
         int beforeCommitUploads = uploads.size();
+        long refineColKey =
+                (!group.fine1mUpgrade() && !group.members().isEmpty())
+                        ? horizontalColumnGroupKey(
+                                group.members().get(0).node().canonicalKey, false)
+                        : 0L;
+        boolean activeStage =
+                !group.fine1mUpgrade()
+                        && !group.members().isEmpty()
+                        && pacing != null
+                        && pacing.stagedUploader.isActiveRefineStage(refineColKey);
         if (!group.fine1mUpgrade()
                 && !group.members().isEmpty()
-                && warmStageCap < Integer.MAX_VALUE
-                && pacing != null) {
-            long refineColKey =
-                    horizontalColumnGroupKey(group.members().get(0).node().canonicalKey, false);
-            int frameRoom = Math.max(0, warmStageCap - beforeCommitUploads);
-            boolean activeStage = pacing.stagedUploader.isActiveRefineStage(refineColKey);
+                && pacing != null
+                && (warmStageCap < Integer.MAX_VALUE || activeStage)) {
+            int frameRoom =
+                    warmStageCap < Integer.MAX_VALUE
+                            ? Math.max(0, warmStageCap - beforeCommitUploads)
+                            : Integer.MAX_VALUE;
             if (!activeStage
                     && groupPlanned.size() <= warmStageCap
                     && groupPlanned.size() > frameRoom

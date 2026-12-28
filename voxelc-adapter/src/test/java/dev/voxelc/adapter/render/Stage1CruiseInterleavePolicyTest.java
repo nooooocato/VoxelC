@@ -788,7 +788,13 @@ final class Stage1CruiseInterleavePolicyTest {
             fastFps.updateFrameDtSec(0.008);
         }
         assertFalse(fastFps.isSlowFramePacing());
-        assertFalse(fastFps.isSlowFrameStationaryDrain(false, 0.40, 0.0, 600));
+        assertFalse(fastFps.isSlowFrameStationaryDrain(false, 0.40, 0.0, 400));
+        // Heavy stationary backlog (>= 512) latches and stays active until queue clears or camera
+        // moves.
+        assertTrue(fastFps.isSlowFrameStationaryDrain(false, 0.40, 0.0, 600));
+        assertTrue(fastFps.isSlowFrameStationaryDrain(false, 0.40, 0.0, 120));
+        assertFalse(fastFps.isSlowFrameStationaryDrain(false, 0.40, 2.0, 120));
+        assertFalse(fastFps.isSlowFrameStationaryDrain(false, 0.40, 0.0, 120));
 
         Stage1CruiseInterleavePolicy slowFps = new Stage1CruiseInterleavePolicy();
         slowFps.updateHorizontalSpeed(0.0, 0.0, t);

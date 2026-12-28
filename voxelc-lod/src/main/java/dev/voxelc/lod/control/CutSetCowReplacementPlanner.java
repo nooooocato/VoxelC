@@ -282,30 +282,24 @@ final class CutSetCowReplacementPlanner {
     static void pruneUploadsUnderRetiredAncestors(
             List<UploadTicket> uploads,
             List<CutSetMaskSolver.PlannedUpload> plannedUploads,
+            List<CutSetMaskSolver.PlannedUpload> stagedCommitUploads,
             List<CutSetMaskSolver.PlannedReparent> plannedReparents,
             PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
             List<CutSetMaskSolver.PlannedHide> plannedHides,
             PrimitiveLongHashSet retireSet) {
-        if (retireSet.isEmpty() || (plannedUploads.isEmpty() && plannedReparents.isEmpty())) {
+        if (retireSet.isEmpty()
+                || (plannedUploads.isEmpty()
+                        && stagedCommitUploads.isEmpty()
+                        && plannedReparents.isEmpty())) {
             return;
         }
         PrimitiveLongHashSet dropped = new PrimitiveLongHashSet(16);
         boolean changed = true;
         while (changed) {
             changed = false;
-            for (CutSetMaskSolver.PlannedUpload pu : plannedUploads) {
-                long tk = pu.ticket().tieredNodeKey();
-                if (dropped.contains(tk)) {
-                    continue;
-                }
-                if (retireSet.contains(tk)
-                        || (pu.parentTieredKey() != PyramidResidencyCache.NO_PARENT
-                                && (retireSet.contains(pu.parentTieredKey())
-                                        || dropped.contains(pu.parentTieredKey())))) {
-                    dropped.add(tk);
-                    changed = true;
-                }
-            }
+            changed |= collectDroppedPlannedUploads(plannedUploads, retireSet, dropped);
+            changed |= collectDroppedPlannedUploads(stagedCommitUploads, retireSet, dropped);
         }
         if (!plannedReparents.isEmpty()) {
             plannedReparents.removeIf(pr ->
@@ -317,22 +311,51 @@ final class CutSetCowReplacementPlanner {
             return;
         }
         plannedUploads.removeIf(pu -> dropped.contains(pu.ticket().tieredNodeKey()));
+        stagedCommitUploads.removeIf(pu -> dropped.contains(pu.ticket().tieredNodeKey()));
         uploads.removeIf(ut -> dropped.contains(ut.tieredNodeKey()));
         hideSet.removeAll(dropped);
+        unhideSet.removeAll(dropped);
         plannedHides.removeIf(ph -> dropped.contains(ph.tieredKey()));
+    }
+
+    private static boolean collectDroppedPlannedUploads(
+            List<CutSetMaskSolver.PlannedUpload> list,
+            PrimitiveLongHashSet retireSet,
+            PrimitiveLongHashSet dropped) {
+        boolean changed = false;
+        for (int i = 0, n = list.size(); i < n; i++) {
+            CutSetMaskSolver.PlannedUpload pu = list.get(i);
+            long tk = pu.ticket().tieredNodeKey();
+            if (dropped.contains(tk)) {
+                continue;
+            }
+            if (retireSet.contains(tk)
+                    || (pu.parentTieredKey() != PyramidResidencyCache.NO_PARENT
+                            && (retireSet.contains(pu.parentTieredKey())
+                                    || dropped.contains(pu.parentTieredKey())))) {
+                dropped.add(tk);
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     static void pruneOrphanedHandoffRetires(
             List<UploadTicket> uploads,
+            List<CutSetMaskSolver.PlannedUpload> stagedCommitUploads,
             List<CutSetMaskSolver.PlannedHandoffRetire> plannedHandoffRetires,
             PrimitiveLongHashSet retireSet) {
         if (plannedHandoffRetires.isEmpty()) {
             return;
         }
         PrimitiveLongHashSet liveUploadKeys =
-                new PrimitiveLongHashSet(Math.max(4, uploads.size() * 2));
-        for (UploadTicket ut : uploads) {
-            liveUploadKeys.add(ut.tieredNodeKey());
+                new PrimitiveLongHashSet(
+                        Math.max(4, (uploads.size() + stagedCommitUploads.size()) * 2));
+        for (int i = 0, n = uploads.size(); i < n; i++) {
+            liveUploadKeys.add(uploads.get(i).tieredNodeKey());
+        }
+        for (int i = 0, n = stagedCommitUploads.size(); i < n; i++) {
+            liveUploadKeys.add(stagedCommitUploads.get(i).ticket().tieredNodeKey());
         }
         plannedHandoffRetires.removeIf(phr -> {
             if (!liveUploadKeys.contains(phr.replacementUploadKey())) {

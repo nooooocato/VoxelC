@@ -96,9 +96,11 @@ final class Stage1CruiseInterleavePolicy {
 
     private static final double VERTICAL_MOVE_MIN_DELTA = 0.05;
     private static final long VERTICAL_MOVE_HOLD_NANOS = 500_000_000L;
+    private static final long SLOW_VERTICAL_MOVE_HOLD_NANOS = 200_000_000L;
     private static final float ANGULAR_MOVE_MIN_OMEGA_DEG_PER_SEC = 5.0f;
     private static final long ANGULAR_MOVE_HOLD_NANOS = 250_000_000L;
-    private static final double SLOW_FRAME_DT_SEC_THRESHOLD = 0.025;
+    private static final double SLOW_FRAME_DT_SEC_THRESHOLD = 0.018;
+    static final int STATIONARY_HEAVY_DIRTY_BACKLOG_THRESHOLD = 512;
     private static final double STATIONARY_HORIZ_SPEED_EPS = 0.5;
     private static final long WORLD_JOIN_ARM_TIMEOUT_NANOS = 4_000_000_000L;
     static final int MAX_BOOTSTRAP_VIEW_CENTER_ANCHOR_FRAMES = 60;
@@ -156,12 +158,14 @@ final class Stage1CruiseInterleavePolicy {
     private long instantSprintUntilNanos = Long.MIN_VALUE;
     private long fastFlightBypassUntilNanos = Long.MIN_VALUE;
     private long verticalMoveUntilNanos = Long.MIN_VALUE;
+    private long slowVerticalMoveUntilNanos = Long.MIN_VALUE;
     private float prevCamFwdX;
     private float prevCamFwdY;
     private float prevCamFwdZ;
     private boolean hasPrevCamFwd;
     private long angularMoveUntilNanos = Long.MIN_VALUE;
     private double smoothedFrameDtSec = 1.0 / 60.0;
+    private boolean stationaryHeavyDrainLatched;
     private long lastSpeedSampleNanos = Long.MIN_VALUE;
     private double cachedHorizSpeedMps;
     private int consecutiveFastSpeedBuckets;
@@ -186,9 +190,11 @@ final class Stage1CruiseInterleavePolicy {
         instantSprintUntilNanos = Long.MIN_VALUE;
         fastFlightBypassUntilNanos = Long.MIN_VALUE;
         verticalMoveUntilNanos = Long.MIN_VALUE;
+        slowVerticalMoveUntilNanos = Long.MIN_VALUE;
         angularMoveUntilNanos = Long.MIN_VALUE;
         hasPrevCamFwd = false;
         smoothedFrameDtSec = 1.0 / 60.0;
+        stationaryHeavyDrainLatched = false;
         lastSpeedSampleNanos = Long.MIN_VALUE;
         cachedHorizSpeedMps = 0.0;
         consecutiveFastSpeedBuckets = 0;
@@ -403,13 +409,29 @@ final class Stage1CruiseInterleavePolicy {
      */
     boolean isSlowFrameStationaryDrain(
             boolean streamingFrozen, double maxArenaUtil, double horizSpeedMps, int l0DirtyCount) {
-        return !streamingFrozen
-                && isSlowFramePacing()
-                && !isVerticalMoveActive()
-                && !isAngularMoveActive()
-                && maxArenaUtil < VmaRegionArena.PRESSURE_LOW_WATER
-                && horizSpeedMps < STATIONARY_HORIZ_SPEED_EPS
-                && l0DirtyCount > 0;
+        boolean slowVertActive =
+                slowVerticalMoveUntilNanos != Long.MIN_VALUE
+                        && lastSpeedSampleNanos != Long.MIN_VALUE
+                        && lastSpeedSampleNanos < slowVerticalMoveUntilNanos;
+        boolean stationaryEligible =
+                !streamingFrozen
+                        && !slowVertActive
+                        && !isAngularMoveActive()
+                        && maxArenaUtil < VmaRegionArena.PRESSURE_LOW_WATER
+                        && horizSpeedMps < STATIONARY_HORIZ_SPEED_EPS
+                        && l0DirtyCount > 0;
+        if (!stationaryEligible) {
+            stationaryHeavyDrainLatched = false;
+            return false;
+        }
+        if (l0DirtyCount >= STATIONARY_HEAVY_DIRTY_BACKLOG_THRESHOLD) {
+            stationaryHeavyDrainLatched = true;
+        }
+        return isSlowFramePacing() || stationaryHeavyDrainLatched;
+    }
+
+    boolean isStationaryHeavyDrainLatched() {
+        return stationaryHeavyDrainLatched;
     }
 
     /**
@@ -419,8 +441,15 @@ final class Stage1CruiseInterleavePolicy {
     void updateVerticalMotion(double camY, long nowNanos) {
         if (!Double.isNaN(lastY) && Math.abs(camY - lastY) >= VERTICAL_MOVE_MIN_DELTA) {
             verticalMoveUntilNanos = nowNanos + VERTICAL_MOVE_HOLD_NANOS;
-        } else if (verticalMoveUntilNanos != Long.MIN_VALUE && nowNanos >= verticalMoveUntilNanos) {
-            verticalMoveUntilNanos = Long.MIN_VALUE;
+            slowVerticalMoveUntilNanos = nowNanos + SLOW_VERTICAL_MOVE_HOLD_NANOS;
+        } else {
+            if (verticalMoveUntilNanos != Long.MIN_VALUE && nowNanos >= verticalMoveUntilNanos) {
+                verticalMoveUntilNanos = Long.MIN_VALUE;
+            }
+            if (slowVerticalMoveUntilNanos != Long.MIN_VALUE
+                    && nowNanos >= slowVerticalMoveUntilNanos) {
+                slowVerticalMoveUntilNanos = Long.MIN_VALUE;
+            }
         }
         lastY = camY;
     }
@@ -428,7 +457,7 @@ final class Stage1CruiseInterleavePolicy {
     /** Computes camera angular speed (deg/s) from successive unit forward vectors. */
     float computeAngularVelocityDegPerSec(float fx, float fy, float fz, double dtSec) {
         float lenSq = fx * fx + fy * fy + fz * fz;
-        if (lenSq <= 1e-8f) {
+        if (!(lenSq > 1e-8f)) {
             return 0.0f;
         }
         float inv = (float) (1.0 / Math.sqrt(lenSq));
@@ -659,9 +688,13 @@ final class Stage1CruiseInterleavePolicy {
                 verticalMoveUntilNanos != Long.MIN_VALUE
                         && lastSpeedSampleNanos != Long.MIN_VALUE
                         && lastSpeedSampleNanos < verticalMoveUntilNanos;
+        boolean slowVertActive =
+                slowVerticalMoveUntilNanos != Long.MIN_VALUE
+                        && lastSpeedSampleNanos != Long.MIN_VALUE
+                        && lastSpeedSampleNanos < slowVerticalMoveUntilNanos;
         boolean stationaryPendingWork =
-                (lastHorizonStepPendingWork || (isSlowFramePacing() && terrainPendingCount > 0))
-                        && !verticalMoveActive
+                (lastHorizonStepPendingWork || terrainPendingCount > 0)
+                        && !(terrainPendingCount > 0 ? slowVertActive : verticalMoveActive)
                         && !isAngularMoveActive()
                         && speedBlocksPerSec < STATIONARY_HORIZ_SPEED_EPS;
         double effectiveSpeed =
@@ -798,7 +831,9 @@ final class Stage1CruiseInterleavePolicy {
         instantSprintUntilNanos = Long.MIN_VALUE;
         fastFlightBypassUntilNanos = Long.MIN_VALUE;
         verticalMoveUntilNanos = Long.MIN_VALUE;
+        slowVerticalMoveUntilNanos = Long.MIN_VALUE;
         angularMoveUntilNanos = Long.MIN_VALUE;
+        stationaryHeavyDrainLatched = false;
         lastSpeedSampleNanos = nowNanos;
         cachedHorizSpeedMps = 0.0;
     }

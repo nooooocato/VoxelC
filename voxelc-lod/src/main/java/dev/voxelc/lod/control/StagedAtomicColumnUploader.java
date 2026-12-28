@@ -94,16 +94,8 @@ final class StagedAtomicColumnUploader {
         return active && rootBootstrap;
     }
 
-    long activeSampleCanonicalKey() {
-        return activeSampleCanonicalKey;
-    }
-
     void setActiveSampleCanonicalKey(long sampleCanonicalKey) {
         this.activeSampleCanonicalKey = sampleCanonicalKey;
-    }
-
-    boolean isKeyStagedResident(long tieredKey) {
-        return active && stagedResidentKeys.contains(tieredKey);
     }
 
     void recordStagedUploaded(long tieredKey) {
@@ -129,7 +121,8 @@ final class StagedAtomicColumnUploader {
             long frameIndex,
             boolean forceAbort,
             CutSetSolverPacingState.CruiseSolverPhase phase,
-            PrimitiveLongHashSet retireSet) {
+            PrimitiveLongHashSet retireSet,
+            PyramidResidencyCache cache) {
         touchedThisFrame = false;
         boolean phaseMatchesStage = isMatchingPhase(phase);
         if ((active || !stagedResidentKeys.isEmpty())
@@ -138,19 +131,20 @@ final class StagedAtomicColumnUploader {
                         || (active
                                 && phaseMatchesStage
                                 && (frameIndex - lastTouchedFrame) > MAX_STALE_STAGE_FRAMES))) {
-            abortAndRetireAll(retireSet);
+            abortAndRetireAll(retireSet, cache);
         }
     }
 
     void finishSolveFrame(
             long frameIndex,
             CutSetSolverPacingState.CruiseSolverPhase phase,
-            PrimitiveLongHashSet retireSet) {
+            PrimitiveLongHashSet retireSet,
+            PyramidResidencyCache cache) {
         if (active
                 && !touchedThisFrame
                 && isMatchingPhase(phase)
                 && (frameIndex - lastTouchedFrame) > MAX_STALE_STAGE_FRAMES) {
-            abortAndRetireAll(retireSet);
+            abortAndRetireAll(retireSet, cache);
         }
     }
 
@@ -236,6 +230,7 @@ final class StagedAtomicColumnUploader {
                     new CutSetMaskSolver.RefineCandidate(sib, desiredScratch.toImmutable(), false));
         }
         if (!anyNeedsRefine || injected == null || injected.isEmpty()) {
+            abortAndRetireAll(retireSet, cache);
             return groups;
         }
         double minDist = Double.POSITIVE_INFINITY;
@@ -254,9 +249,13 @@ final class StagedAtomicColumnUploader {
         return combined;
     }
 
-    void abortAndRetireAll(PrimitiveLongHashSet retireSet) {
+    void abortAndRetireAll(PrimitiveLongHashSet retireSet, PyramidResidencyCache cache) {
         if (!stagedResidentKeys.isEmpty()) {
-            stagedResidentKeys.forEach(retireSet::add);
+            stagedResidentKeys.forEach(k -> {
+                if (cache == null || !cache.isResident(k)) {
+                    retireSet.add(k);
+                }
+            });
         }
         clearAfterCommit();
     }
@@ -322,7 +321,10 @@ final class StagedAtomicColumnUploader {
         }
 
         if (remainingUnstaged > maxUploadsThisFrame
-                || (resumingThisColumn && remainingUnstaged > 0 && !stagedResidentKeys.isEmpty())) {
+                || (maxUploadsThisFrame < Integer.MAX_VALUE
+                        && resumingThisColumn
+                        && remainingUnstaged > 0
+                        && !stagedResidentKeys.isEmpty())) {
             if (maxUploadsThisFrame <= 0) {
                 if (resumingThisColumn) {
                     lastTouchedFrame = frameIndex;
@@ -364,6 +366,7 @@ final class StagedAtomicColumnUploader {
                 }
             });
         }
+        int stagedCommitted = 0;
         for (int i = 0; i < total; i++) {
             CutSetMaskSolver.PlannedUpload pu = groupPlanned.get(i);
             long key = pu.ticket().tieredNodeKey();
@@ -372,6 +375,7 @@ final class StagedAtomicColumnUploader {
             }
             if (resumingThisColumn && stagedResidentKeys.contains(key)) {
                 outStagedCommitUploads.add(pu);
+                stagedCommitted++;
                 if (pu.initialState() == PyramidResidencyCache.NodeResidencyState.ACTIVE) {
                     unhideSet.add(key);
                 }
@@ -382,7 +386,7 @@ final class StagedAtomicColumnUploader {
             outPlanned.add(pu);
         }
         if (resumingThisColumn) {
-            if (stagedResidentKeys.isEmpty()) {
+            if (stagedCommitted == 0) {
                 clearAfterCommit();
             } else {
                 lastTouchedFrame = frameIndex;

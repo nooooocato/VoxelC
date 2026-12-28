@@ -119,12 +119,12 @@ final class CutSetColumnAtomicityPlanner {
                                                 rootShift,
                                                 PackedNodeKey.nx(c.canonicalKey()),
                                                 PackedNodeKey.nz(c.canonicalKey())));
-        StagedAtomicColumnUploader stagedUploader =
-                (solveDeadlineNanos > 0L && pacing != null) ? pacing.stagedUploader : null;
+        StagedAtomicColumnUploader stagedUploader = pacing != null ? pacing.stagedUploader : null;
         int warmStageCap =
                 StagedAtomicColumnUploader.warmStageUploadCap(solveDeadlineNanos, pacing);
-        if (stagedUploader != null && stagedUploader.isRootStageActive() && colGroups.size() > 1) {
-            for (int i = 1, n = colGroups.size(); i < n; i++) {
+        if (stagedUploader != null && stagedUploader.isRootStageActive()) {
+            int activeIdx = -1;
+            for (int i = 0, n = colGroups.size(); i < n; i++) {
                 RootHorizonGridScanner.RootCandidate sample = colGroups.get(i).get(0);
                 long ck =
                         PackedNodeKey.columnKey(
@@ -132,17 +132,22 @@ final class CutSetColumnAtomicityPlanner {
                                 PackedNodeKey.nx(sample.canonicalKey()),
                                 PackedNodeKey.nz(sample.canonicalKey()));
                 if (stagedUploader.isActiveRootStage(ck)) {
-                    List<List<RootHorizonGridScanner.RootCandidate>> reordered =
-                            new ArrayList<>(colGroups.size());
-                    reordered.add(colGroups.get(i));
-                    for (int j = 0; j < n; j++) {
-                        if (j != i) {
-                            reordered.add(colGroups.get(j));
-                        }
-                    }
-                    colGroups = reordered;
+                    activeIdx = i;
                     break;
                 }
+            }
+            if (activeIdx < 0) {
+                stagedUploader.abortAndRetireAll(retireSet, cache);
+            } else if (activeIdx > 0) {
+                List<List<RootHorizonGridScanner.RootCandidate>> reordered =
+                        new ArrayList<>(colGroups.size());
+                reordered.add(colGroups.get(activeIdx));
+                for (int j = 0, n = colGroups.size(); j < n; j++) {
+                    if (j != activeIdx) {
+                        reordered.add(colGroups.get(j));
+                    }
+                }
+                colGroups = reordered;
             }
         }
 

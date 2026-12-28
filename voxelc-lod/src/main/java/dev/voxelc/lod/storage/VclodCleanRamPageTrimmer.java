@@ -13,6 +13,9 @@ import java.util.List;
  */
 final class VclodCleanRamPageTrimmer {
 
+    private record TrimCandidate(
+            PyramidPageRecord page, boolean far, long distSq, long accessSeq) {}
+
     private VclodCleanRamPageTrimmer() {}
 
     static int trimIfNeeded(
@@ -30,7 +33,7 @@ final class VclodCleanRamPageTrimmer {
         }
         int camPx = camChunkX >> 4;
         int camPz = camChunkZ >> 4;
-        List<PyramidPageRecord> candidates = new ArrayList<>();
+        List<TrimCandidate> candidates = new ArrayList<>();
         for (PyramidPageRecord candidate : scope.pages.values()) {
             if (candidate != keep
                     && candidate.ramQuadrantMask != 0
@@ -38,35 +41,30 @@ final class VclodCleanRamPageTrimmer {
                     && !candidate.lod1LoadQueued.get()
                     && !candidate.fullLoadQueued.get()
                     && !candidate.flushInFlight.get()) {
-                candidates.add(candidate);
+                int dx = candidate.pageX - camPx;
+                int dz = candidate.pageZ - camPz;
+                boolean far = Math.max(Math.abs(dx), Math.abs(dz)) > 4;
+                long distSq = (long) dx * dx + (long) dz * dz;
+                candidates.add(
+                        new TrimCandidate(candidate, far, distSq, candidate.lastAccessSeq()));
             }
         }
         if (candidates.isEmpty()) {
             return 0;
         }
         candidates.sort((a, b) -> {
-            int ax = a.pageX - camPx;
-            int az = a.pageZ - camPz;
-            int bx = b.pageX - camPx;
-            int bz = b.pageZ - camPz;
-            int da = Math.max(Math.abs(ax), Math.abs(az));
-            int db = Math.max(Math.abs(bx), Math.abs(bz));
-            boolean aFar = da > 4;
-            boolean bFar = db > 4;
-            if (aFar != bFar) {
-                return Boolean.compare(bFar, aFar);
+            if (a.far != b.far) {
+                return Boolean.compare(b.far, a.far);
             }
-            long d2a = (long) ax * ax + (long) az * az;
-            long d2b = (long) bx * bx + (long) bz * bz;
-            if (!aFar && d2a != d2b) {
-                return Long.compare(d2b, d2a);
+            if (!a.far && a.distSq != b.distSq) {
+                return Long.compare(b.distSq, a.distSq);
             }
-            int lruCmp = Long.compare(a.lastAccessSeq(), b.lastAccessSeq());
-            return lruCmp != 0 ? lruCmp : Long.compare(d2b, d2a);
+            int lruCmp = Long.compare(a.accessSeq, b.accessSeq);
+            return lruCmp != 0 ? lruCmp : Long.compare(b.distSq, a.distSq);
         });
         int evictedQuads = 0;
         for (int i = 0; i < candidates.size() && totalRamQuads > maxCleanRamRegions; i++) {
-            PyramidPageRecord victim = candidates.get(i);
+            PyramidPageRecord victim = candidates.get(i).page;
             int qCount = victim.populatedRamQuadrantCount();
             if (qCount > 0 && victim.tryEvictCleanRam()) {
                 totalRamQuads -= qCount;

@@ -1,5 +1,9 @@
+---
+verified: 2026-12-27
+anchors: [voxelc-adapter/src/client, voxelc-lod/src/main]
+---
+
 # Host Pacing, LOD Pyramid & Adapter Lifecycle FSM
-<!-- Verified: 2026-12-27 | anchors: voxelc-adapter/src/client/, voxelc-lod/src/main/ -->
 
 ## 1. Adapter 3 层 ACL 与零可变全局状态
 - 分层：`ClientFrameLifecycleBridge`（单行转发 Mixin + 唯一允许的 volatile 运行时指针）→ `VoxelCClientRuntime` + `ClientLifecycleBus` + `ResourcePackAssetContext` → `ClientFramePipeline` + `FrameContext` + `GpuRenderSession`。

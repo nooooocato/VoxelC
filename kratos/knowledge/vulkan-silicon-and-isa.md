@@ -1,5 +1,9 @@
+---
+verified: 2026-12-27
+anchors: [voxelc-core/src/main/resources/assets/voxelc/shaders, voxelc-core/src/test/java/dev/voxelc/core/shader/ShaderStaticMetricsReportTest.java]
+---
+
 # Vulkan Silicon Specialization, Cache Paths & Slang ISA Guardrails
-<!-- Verified: 2026-12-27 | anchors: voxelc-core/src/main/resources/assets/voxelc/shaders/, voxelc-core/src/test/java/dev/voxelc/core/shader/ShaderStaticMetricsReportTest.java -->
 
 ## 1. 证据优先级（严禁倒置）
 `Live Fixed-View GPU Pass ms` > `Nsight / RGP Hardware PMU` > `Live Vulkan Driver ISA (/api/shader-isa & gpuSmoke)` > `Offline ptxas / rga Trends` > `Static SPIR-V Counts`。

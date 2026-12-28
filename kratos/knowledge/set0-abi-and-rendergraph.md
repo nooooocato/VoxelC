@@ -1,5 +1,9 @@
+---
+verified: 2026-12-27
+anchors: [voxelc-core/src/main/resources/assets/voxelc/shaders/common/frame_bindings.slang, voxelc-core/src/main/resources/assets/voxelc/shaders/common/v2_types.slang]
+---
+
 # Set 0 Binary ABI, RenderGraph & Preserved Staging Slots
-<!-- Verified: 2026-12-27 | anchors: voxelc-core/src/main/resources/assets/voxelc/shaders/common/frame_bindings.slang, voxelc-core/src/main/resources/assets/voxelc/shaders/common/v2_types.slang -->
 
 ## 1. 无空洞 `Set 0` 全局描述符契约（`SET0_BINDING_COUNT = 20`，`Stage 2` 扩至 `21`）
 搭配 `Set 1` Push Descriptors（`PushDescriptorWriter[16]`）与 `Set 2` Bindless Textures：

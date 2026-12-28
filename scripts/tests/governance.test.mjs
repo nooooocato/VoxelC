@@ -74,6 +74,17 @@ test('checkLedger catches tampered taste baseline, oversized knowledge card, bro
     const clean = checkLedger(tmp, { expectedTasteHash: hash, checkWorktrees: false });
     assert.deepEqual(clean.errors, []);
 
+    writeRel(
+      tmp,
+      'kratos/guides/sample.md',
+      '# Guide\nInline syntax example: `![caption](relative/path.png)`.\n',
+    );
+    const cleanWithInlineExample = checkLedger(tmp, {
+      expectedTasteHash: hash,
+      checkWorktrees: false,
+    });
+    assert.deepEqual(cleanWithInlineExample.errors, []);
+
     writeRel(tmp, 'kratos/product.md', '# Product\n\n## 2. 品味基线\n- Tampered!\n');
     writeRel(tmp, 'kratos/knowledge/too-long.md', `${'line\n'.repeat(85)}`);
     writeRel(tmp, 'AGENTS.md', '# Test\nSee [Missing](kratos/nope.md).\n');

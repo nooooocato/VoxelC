@@ -23,9 +23,10 @@
 - **动态指标 SSOT**：易变数值门槛仅驻留活跃 Track `spec.md` 与 `tools/E2aGateThresholds.java`（CI `[GATE-EDIT]` 守卫），严禁跨文档复读。
 
 ## 4. Swarm 与多工作树并发纪律
+- **准入与波次粒度**：仅当本 Phase 含 **`>= 3` 个文件正交分片**时启用 `/swarm`，走 Phase 级单波混合红绿（**每波建议 `2–4` 片**，`>= 5` 按 DAG 拆子波或先流式 `preflight` 再压合；禁按子 Milestone 碎拆同步波，也禁另起独立精修波）；`< 3` 分片、`< 600` LOC 或耦合任务走串行委派 / 3 席精简流水线（1 冷红测 → 1 `inherit` 实装 → 1 独立冷验）。
 - **三类资源槽隔离**：
-  - **`LLM-IO` 槽**（`coder` / `red-tester` / 只读 `recon` / 纯静态审）：宽并发；写手独占 `workspace: "share"`，守**一文件一写手**与**薄验证禁令**（仅跑无锁快检如 `npm run check:ledger` / `npm run lint:js` / `npm run test:scripts`，禁跑全量 Gradle 构建、`verify`、`coverageReport` 或实机 GPU 客户端）。
-  - **`CPU-Build` 槽**（单轨 `integrator` / 动态 `e2a-verifier` / 本机自测 `toolsmith`）：**硬 1 槽独占 `workspace: "inherit"`** 与共享 Gradle 缓存，统一经 `node ./scripts/run-gradle.mjs` 串行压合与验绿；`integrator` 严禁替代独立冷 `e2a-verifier`。
+  - **`LLM-IO` 槽**（`coder` / `red-tester` / 只读 `recon` / 纯静态审）：写手独占 `workspace: "share"`，守**一文件一写手**、**提交前单分片自清**与**薄验证禁令**（仅跑无锁快检如 `npm run check:ledger` / `npm run lint:js` / `npm run test:scripts`，禁跑全量 Gradle 构建、`verify`、`coverageReport` 或实机 GPU 客户端；门禁 `lint_cmds`/`test_cmds` 保持 check-only）。
+  - **`CPU-Build` 槽**（单轨 `integrator` / 动态 `e2a-verifier` / 本机自测 `toolsmith`）：**硬 1 槽独占 `workspace: "inherit"`** 与共享 Gradle 缓存，统一经 `node ./scripts/run-gradle.mjs` 串行压合与验绿；**`integrator` 每波新起、波毕即 `kill`**（禁跨波复用），严禁替代独立冷 `e2a-verifier`；长耗时后台命令（`> 120s`）必设 `NotificationTimeoutSeconds`（替代已退役的 LLM `monitor` 轮询）。
   - **`GPU-Env` 槽**（`gpuSmoke` / `runClientVvl` / `runClientSyncVal` / `runClientWithAgent` / `VoxelCDebugCli`）：**硬 1 槽跨工作树互斥**（`~/.voxelc/gpu-client.lock`），每轮结束必执行 `VoxelCDebugCli shutdown` 验证零孤儿 JVM。
 - **耦合状态机单写者红线**：目录互斥不等于状态机正交——凡同时触及 `CutSetMaskSolver`、`VclodRegionDiskCache`、`VmaRegionArena` 中两处及以上的任务**必须单写者串行 + `ResidencyFuzzOracle`**，严禁拆给并行 worktree 盲合；并行写手仅限纯无状态编解码器、`tools/`/`voxelc-debug-*`、独立表/文档或接口冻结的独立 Slang Pass。
-- **单写者账本、锁测与精简编排**：并行写手禁改 `kratos/{PROTOCOL,tracks,BACKLOG,product,tech-stack}.md`、`kratos/decisions/ACTIVE.md`、`kratos/knowledge/index.md`、`tracks/<id>/plan.md`、根 `settings.gradle`/`build.gradle`/`package.json` 及本轨 `[red_lock]` 锁测文件；`< 600` LOC 或不足 3 个独立文件域的短轨优先走 3 席精简流水线（1 冷红测 → 1 `inherit` 实装 → 1 独立冷验）；合入或确认废弃后才 `swarm kill`。
+- **单写者账本、锁测与退场**：并行写手禁改 `kratos/{PROTOCOL,tracks,BACKLOG,product,tech-stack}.md`、`kratos/decisions/ACTIVE.md`、`kratos/knowledge/index.md`、`tracks/<id>/plan.md`、根 `settings.gradle`/`build.gradle`/`package.json` 及本轨 `[red_lock]` 锁测文件；`share` 写手仅在合入或确认废弃后才 `swarm kill`。

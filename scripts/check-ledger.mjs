@@ -143,7 +143,7 @@ export function checkLedger(repoRoot, options = {}) {
     const relFromArchive = path.relative(archiveTracksRoot, file);
     const inArchivedTrackSubdir =
       !relFromArchive.startsWith('..') && relFromArchive.includes(path.sep);
-    for (const match of raw.matchAll(linkRe)) {
+    for (const match of cleanedNoInline.matchAll(linkRe)) {
       const target = match[1].trim();
       if (/^(https?:|mailto:|conversation:)/.test(target)) continue;
       const resolved = path.resolve(dir, target);

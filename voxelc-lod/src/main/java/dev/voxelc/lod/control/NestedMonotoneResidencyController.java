@@ -514,6 +514,11 @@ public final class NestedMonotoneResidencyController {
                 } else if (outcome == HorizonArenaPort.ApplyResult.OUTCOME_MISSING_LRU) {
                     sawRetryNeeded = true;
                     stagedPreBatchFailed = true;
+                } else if ((outcome == HorizonArenaPort.ApplyResult.OUTCOME_EMPTY_GEOMETRY
+                                || outcome == HorizonArenaPort.ApplyResult.OUTCOME_EMPTY_SHED)
+                        && pu.initialState()
+                                == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN) {
+                    stagedPreBatchFailed = true;
                 }
                 continue;
             }

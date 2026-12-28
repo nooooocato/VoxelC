@@ -446,8 +446,9 @@ final class StagedAtomicColumnUploader {
      * Propagates any partial failure in a multi-{@code ny} super-node column ({@code nodeShift >=
      * 2}) across all staged commits, fresh uploads, 0-upload {@link
      * CutSetMaskSolver.PlannedReparent}s, and {@code forRefinement} {@link
-     * CutSetMaskSolver.PlannedHide}s sharing the same horizontal column key so CPU/GPU stay in
-     * strict vertical lockstep without mixing LODs.
+     * CutSetMaskSolver.PlannedHide}s sharing any super-node horizontal column key along their
+     * {@code newUploadParentMap} ancestor chain so mixed-shift ({@code L3}/{@code L2}) lockstep
+     * splits and CPU/GPU stay atomic without mixing LODs.
      */
     static void propagateColumnFailures(
             List<CutSetMaskSolver.PlannedUpload> stagedCommits,
@@ -467,76 +468,134 @@ final class StagedAtomicColumnUploader {
             if (pu.preUploadOnly() || pu.ticket().replacesExistingSlot()) {
                 continue;
             }
-            long gRoot = resolveGroupRoot(pu.ticket().tieredNodeKey(), newUploadParentMap);
-            if (!failedGroups.contains(gRoot)
-                    || PackedNodeKey.nodeShift(PackedNodeKey.stripTier(gRoot)) < 2) {
+            long key = pu.ticket().tieredNodeKey();
+            long gRoot = resolveGroupRoot(key, newUploadParentMap);
+            if (!failedGroups.contains(gRoot)) {
                 continue;
             }
-            long colKey = horizontalGroupColumnKey(gRoot);
             if (failedCols == null) {
-                failedCols = new PrimitiveLongHashSet(4);
+                failedCols = new PrimitiveLongHashSet(8);
             }
-            failedCols.add(colKey);
+            addSuperColumnsOnPath(key, newUploadParentMap, failedCols);
             if (capacityFailedGroups.contains(gRoot)) {
                 if (capFailedCols == null) {
-                    capFailedCols = new PrimitiveLongHashSet(4);
+                    capFailedCols = new PrimitiveLongHashSet(8);
                 }
-                capFailedCols.add(colKey);
+                addSuperColumnsOnPath(key, newUploadParentMap, capFailedCols);
             }
         }
-        if (failedCols == null) {
+        if (failedCols == null || failedCols.isEmpty()) {
             return;
         }
-        for (int i = 0, n = stagedCommits.size(); i < n; i++) {
-            long gRoot =
-                    resolveGroupRoot(
-                            stagedCommits.get(i).ticket().tieredNodeKey(), newUploadParentMap);
-            markGroupIfColumnFailed(
-                    gRoot, failedCols, capFailedCols, failedGroups, capacityFailedGroups);
-        }
-        for (int i = 0, n = plannedUploads.size(); i < n; i++) {
-            CutSetMaskSolver.PlannedUpload pu = plannedUploads.get(i);
-            if (pu.preUploadOnly() || pu.ticket().replacesExistingSlot()) {
-                continue;
+        for (int pass = 0; pass < 2; pass++) {
+            boolean expanded = false;
+            for (int i = 0, n = stagedCommits.size(); i < n; i++) {
+                expanded |=
+                        propagatePathIfColumnFailed(
+                                stagedCommits.get(i).ticket().tieredNodeKey(),
+                                newUploadParentMap,
+                                failedCols,
+                                capFailedCols,
+                                failedGroups,
+                                capacityFailedGroups);
             }
-            long gRoot = resolveGroupRoot(pu.ticket().tieredNodeKey(), newUploadParentMap);
-            markGroupIfColumnFailed(
-                    gRoot, failedCols, capFailedCols, failedGroups, capacityFailedGroups);
-        }
-        for (int i = 0, n = plannedReparents.size(); i < n; i++) {
-            long gRoot =
-                    resolveGroupRoot(
-                            plannedReparents.get(i).newParentTieredKey(), newUploadParentMap);
-            markGroupIfColumnFailed(
-                    gRoot, failedCols, capFailedCols, failedGroups, capacityFailedGroups);
-        }
-        for (int i = 0, n = plannedHides.size(); i < n; i++) {
-            CutSetMaskSolver.PlannedHide ph = plannedHides.get(i);
-            if (!ph.forRefinement()) {
-                continue;
+            for (int i = 0, n = plannedUploads.size(); i < n; i++) {
+                CutSetMaskSolver.PlannedUpload pu = plannedUploads.get(i);
+                if (pu.preUploadOnly() || pu.ticket().replacesExistingSlot()) {
+                    continue;
+                }
+                expanded |=
+                        propagatePathIfColumnFailed(
+                                pu.ticket().tieredNodeKey(),
+                                newUploadParentMap,
+                                failedCols,
+                                capFailedCols,
+                                failedGroups,
+                                capacityFailedGroups);
             }
-            long gRoot = resolveGroupRoot(ph.tieredKey(), newUploadParentMap);
-            markGroupIfColumnFailed(
-                    gRoot, failedCols, capFailedCols, failedGroups, capacityFailedGroups);
+            for (int i = 0, n = plannedReparents.size(); i < n; i++) {
+                expanded |=
+                        propagatePathIfColumnFailed(
+                                plannedReparents.get(i).newParentTieredKey(),
+                                newUploadParentMap,
+                                failedCols,
+                                capFailedCols,
+                                failedGroups,
+                                capacityFailedGroups);
+            }
+            for (int i = 0, n = plannedHides.size(); i < n; i++) {
+                CutSetMaskSolver.PlannedHide ph = plannedHides.get(i);
+                if (!ph.forRefinement()) {
+                    continue;
+                }
+                expanded |=
+                        propagatePathIfColumnFailed(
+                                ph.tieredKey(),
+                                newUploadParentMap,
+                                failedCols,
+                                capFailedCols,
+                                failedGroups,
+                                capacityFailedGroups);
+            }
+            if (!expanded) {
+                break;
+            }
         }
     }
 
-    private static void markGroupIfColumnFailed(
-            long gRoot,
+    private static boolean propagatePathIfColumnFailed(
+            long startKey,
+            PrimitiveLongLongMap newUploadParentMap,
             PrimitiveLongHashSet failedCols,
             PrimitiveLongHashSet capFailedCols,
             PrimitiveLongHashSet failedGroups,
             PrimitiveLongHashSet capacityFailedGroups) {
-        if (PackedNodeKey.nodeShift(PackedNodeKey.stripTier(gRoot)) < 2) {
-            return;
+        if (!anySuperColumnOnPathIn(startKey, newUploadParentMap, failedCols)) {
+            return false;
         }
-        long colKey = horizontalGroupColumnKey(gRoot);
-        if (failedCols.contains(colKey)) {
-            failedGroups.add(gRoot);
-            if (capFailedCols != null && capFailedCols.contains(colKey)) {
-                capacityFailedGroups.add(gRoot);
+        long gRoot = resolveGroupRoot(startKey, newUploadParentMap);
+        boolean changed = failedGroups.add(gRoot);
+        changed |= addSuperColumnsOnPath(startKey, newUploadParentMap, failedCols);
+        if (capFailedCols != null
+                && anySuperColumnOnPathIn(startKey, newUploadParentMap, capFailedCols)) {
+            changed |= capacityFailedGroups.add(gRoot);
+            changed |= addSuperColumnsOnPath(startKey, newUploadParentMap, capFailedCols);
+        }
+        return changed;
+    }
+
+    private static boolean addSuperColumnsOnPath(
+            long startKey, PrimitiveLongLongMap newUploadParentMap, PrimitiveLongHashSet outCols) {
+        boolean added = false;
+        long cur = startKey;
+        for (int hops = 0; hops < 8; hops++) {
+            if (PackedNodeKey.nodeShift(PackedNodeKey.stripTier(cur)) >= 2) {
+                added |= outCols.add(horizontalGroupColumnKey(cur));
             }
+            long parent = newUploadParentMap.getOrDefault(cur, Long.MIN_VALUE);
+            if (parent == Long.MIN_VALUE || parent == PyramidResidencyCache.NO_PARENT) {
+                break;
+            }
+            cur = parent;
         }
+        return added;
+    }
+
+    private static boolean anySuperColumnOnPathIn(
+            long startKey, PrimitiveLongLongMap newUploadParentMap, PrimitiveLongHashSet cols) {
+        long cur = startKey;
+        for (int hops = 0; hops < 8; hops++) {
+            if (PackedNodeKey.nodeShift(PackedNodeKey.stripTier(cur)) >= 2
+                    && cols.contains(horizontalGroupColumnKey(cur))) {
+                return true;
+            }
+            long parent = newUploadParentMap.getOrDefault(cur, Long.MIN_VALUE);
+            if (parent == Long.MIN_VALUE || parent == PyramidResidencyCache.NO_PARENT) {
+                break;
+            }
+            cur = parent;
+        }
+        return false;
     }
 
     static long horizontalGroupColumnKey(long tieredRootKey) {

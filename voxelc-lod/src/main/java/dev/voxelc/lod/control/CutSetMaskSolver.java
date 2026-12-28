@@ -645,7 +645,11 @@ public final class CutSetMaskSolver {
                     rootPending,
                     pendingWork);
         } else if (!directive.admissionPaused() && rootScanner != null) {
-            rootScanner.finishRootAdmissionPass(!rootPending[0] && missingFallbackRoots.isEmpty());
+            boolean complete = !rootPending[0] && missingFallbackRoots.isEmpty();
+            if (!complete) {
+                pendingWork[0] = true;
+            }
+            rootScanner.finishRootAdmissionPass(complete);
         }
 
         if (pacing != null) {

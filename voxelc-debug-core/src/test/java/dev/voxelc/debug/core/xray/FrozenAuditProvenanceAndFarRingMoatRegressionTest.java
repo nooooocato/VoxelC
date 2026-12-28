@@ -410,6 +410,121 @@ final class FrozenAuditProvenanceAndFarRingMoatRegressionTest {
         assertEquals(0, virginRep.interiorSkyHolePixelCount());
     }
 
+    @Test
+    void undersideOuterWorldEdgeSkyDoesNotFalseFailHolePxWhileInteriorBedrockCrackStillFails() {
+        int w = 640;
+        int h = 360;
+        int rd = 8;
+        int slots = 256;
+
+        // 1. Underside camera at y=-78 looking up at pitch=-40 deg (yaw=0 -> +Z).
+        //    Bottom-right sky (x=540..639, y=315..359) sits below h/2 with shallow upward/sub-void
+        //    rays that exit OUTSIDE the loaded bedrock footprint (cx in [-2..2], cz in [-2..2])
+        //    into virgin terrain (cz=3..13), even if a distant island exists at cz=14..16 whose
+        //    terrain top lies well below the rising open-sky ray.
+        byte[] uFrameEdge = buildUFrame(w, h, 0.0, -40.0, 70.0, slots);
+        byte[] metas = new byte[slots * SectionMetaLayout.BYTE_SIZE];
+        ByteBuffer mb = ByteBuffer.wrap(metas).order(ByteOrder.LITTLE_ENDIAN);
+        int nextSlot = 1;
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> cols = new ArrayList<>();
+        for (int cx = -2; cx <= 2; cx++) {
+            for (int cz = -2; cz <= 2; cz++) {
+                writeMeta(mb, nextSlot++, cx, -4, cz, 16, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+                writeMeta(mb, nextSlot++, cx, 4, cz, 16, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+                cols.add(
+                        new FrameVramAuditAnalyzer.ColumnAuditInfo(
+                                cx, cz, 4, true, true, false, 0, true, false, true, true));
+            }
+        }
+        // Virgin perimeter around the loaded footprint
+        for (int cx = -10; cx <= 10; cx++) {
+            for (int cz = -10; cz <= 18; cz++) {
+                if (Math.abs(cx) <= 2 && Math.abs(cz) <= 2) {
+                    continue;
+                }
+                if (cz >= 14 && cz <= 16 && Math.abs(cx) <= 8) {
+                    writeMeta(
+                            mb, nextSlot++, cx, -4, cz, 16, 1, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+                    cols.add(
+                            new FrameVramAuditAnalyzer.ColumnAuditInfo(
+                                    cx, cz, 2, false, false, true, 0, false, false, false, true));
+                } else {
+                    cols.add(
+                            new FrameVramAuditAnalyzer.ColumnAuditInfo(
+                                    cx,
+                                    cz,
+                                    WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y,
+                                    false,
+                                    false,
+                                    false,
+                                    0,
+                                    false,
+                                    false,
+                                    false,
+                                    false));
+                }
+            }
+        }
+
+        CaptureSnapshot outerEdgeSnap =
+                buildSnapshotWithRectHole(w, h, uFrameEdge, metas, 1, 540, 639, 315, 359);
+        FrameVramAuditAnalyzer.AuditReport outerEdgeRep =
+                FrameVramAuditAnalyzer.analyze(
+                        new FrameVramAuditAnalyzer.AuditInput(
+                                outerEdgeSnap,
+                                8.0,
+                                -78.0,
+                                8.0,
+                                rd,
+                                144.0,
+                                slots,
+                                cols,
+                                -1,
+                                null,
+                                false,
+                                null,
+                                false,
+                                true,
+                                8.0,
+                                175.0,
+                                8.0,
+                                48));
+        assertEquals(
+                0,
+                outerEdgeRep.interiorSkyHolePixelCount(),
+                "Underside outer world-edge sky past virgin perimeter must NOT fail as holePx: "
+                        + outerEdgeRep);
+        assertTrue(
+                outerEdgeRep.passed(),
+                "Underside solid bedrock with outer virgin sky must pass: " + outerEdgeRep);
+
+        // 2. Positive control: true interior bedrock crack directly overhead (column (0, 1) is
+        //    liveLoaded + inActiveTrail with NO VRAM slot!) MUST still fail holePx > 0!
+        byte[] uFrameHole = buildUFrame(w, h, 0.0, -55.0, 70.0, slots);
+        byte[] crackMetas = new byte[slots * SectionMetaLayout.BYTE_SIZE];
+        ByteBuffer cmb = ByteBuffer.wrap(crackMetas).order(ByteOrder.LITTLE_ENDIAN);
+        int cs = 1;
+        for (int cx = -2; cx <= 2; cx++) {
+            for (int cz = -2; cz <= 2; cz++) {
+                if (cx == 0 && cz == 1) {
+                    continue; // Missing VRAM slot -> real interior bedrock hole!
+                }
+                writeMeta(cmb, cs++, cx, -4, cz, 16, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+            }
+        }
+        CaptureSnapshot crackSnap =
+                buildSnapshotWithRectHole(w, h, uFrameHole, crackMetas, 1, 290, 350, 150, 210);
+        FrameVramAuditAnalyzer.AuditReport crackRep =
+                FrameVramAuditAnalyzer.analyze(
+                        new FrameVramAuditAnalyzer.AuditInput(
+                                crackSnap, 8.0, -78.0, 8.0, rd, 144.0, slots, cols, -1, null, false,
+                                null, false, true, 8.0, 175.0, 8.0, 48));
+        assertTrue(
+                crackRep.interiorSkyHolePixelCount() > 0,
+                "True interior overhead bedrock crack MUST still fail holePx > 0: " + crackRep);
+        assertFalse(crackRep.passed(), "True interior bedrock crack must fail audit");
+    }
+
     private static byte[] buildUFrame(
             int w, int h, double yawDeg, double pitchDeg, double fovDeg, int activeSlots) {
         double yawRad = Math.toRadians(yawDeg);

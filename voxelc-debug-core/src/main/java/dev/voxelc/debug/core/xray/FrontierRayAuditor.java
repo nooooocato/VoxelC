@@ -124,7 +124,12 @@ final class FrontierRayAuditor {
         double dy = ray.dirY();
         double dz = ray.dirZ();
         double horizLen = Math.hypot(dx, dz);
-        boolean undersideUpRay = ctx.camY() < -64.0 && dy > 0.02;
+        boolean undersideCam = ctx.camY() < -64.0;
+        if (undersideCam && dy <= 0.0) {
+            // Rays below bedrock pointing horizontal or downward stay strictly in sub-bedrock void.
+            return true;
+        }
+        boolean undersideUpRay = undersideCam && dy > 0.0;
         if (horizLen < 1e-5) {
             if (undersideUpRay) {
                 int eyeCx = Math.floorDiv((int) Math.floor(ctx.camX()), 16);
@@ -148,6 +153,11 @@ final class FrontierRayAuditor {
                         * 16.0;
         double tEnd;
         if (undersideUpRay) {
+            double tBedrock = (-64.0 - ctx.camY()) / dy;
+            if (!Double.isFinite(tBedrock) || tBedrock * horizLen >= maxReachBlocks) {
+                // Shallow upward ray stays strictly below y=-64 across the entire scan envelope.
+                return true;
+            }
             double tTop = (ctx.surfaceFloorY() + 32.0 - ctx.camY()) / dy;
             tEnd =
                     (Double.isFinite(tTop) && tTop > 0.0)
@@ -215,9 +225,31 @@ final class FrontierRayAuditor {
                 if (maxRayY >= -64.0) {
                     if (info != null
                             && (info.liveLoaded() || info.hasVclodData() || info.inActiveTrail())) {
-                        return false;
-                    }
-                    if (clientUnloadedVirgin || (outsideInnerLive && isTrulyVirgin)) {
+                        double colTopY = Double.POSITIVE_INFINITY;
+                        if (info.liveLoaded()
+                                && info.topNonAirSy()
+                                        != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y) {
+                            colTopY = (info.topNonAirSy() + 1) * 16.0;
+                        } else if (vramLod != null) {
+                            Integer vramMaxSy = ctx.colMaxSy().get(colKey);
+                            if (vramMaxSy != null) {
+                                colTopY = (vramMaxSy + 1) * 16.0;
+                            }
+                        }
+                        if (vramLod == null) {
+                            return false;
+                        }
+                        if (!enteredVirgin) {
+                            // Grazing the outer bedrock step from below (yEnter < -64, yExit near
+                            // -64) can step into adjacent virgin sky; piercing deeply above -62
+                            // inside a loaded column without reaching virgin is a real hole.
+                            if (yEnter >= -62.0 || yExit >= -56.0) {
+                                return false;
+                            }
+                        } else if (minRayY < colTopY) {
+                            return false;
+                        }
+                    } else if (clientUnloadedVirgin || (outsideInnerLive && isTrulyVirgin)) {
                         enteredVirgin = true;
                     } else if (!enteredVirgin) {
                         return false;

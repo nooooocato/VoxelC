@@ -201,6 +201,9 @@ public final class CutSetSolverPacingState {
     // Super-node in-place refresh state
     private boolean hasSuperRefreshState;
     private long lastSuperRefreshDataRevision;
+    private boolean superRefreshPendingLoad;
+    private long superRefreshPendingReadableVer = Long.MIN_VALUE;
+    private long superRefreshStartedForRev = Long.MIN_VALUE;
 
     // Rolling DERIVED -> NATIVE upgrade state (O(1) skip when readableDataVersion & derived count
     // unchanged)
@@ -307,11 +310,10 @@ public final class CutSetSolverPacingState {
         derivedUpgradeRemaining = 0;
         deferredL0UrgentKeys.clear();
         hasPrevL0Bounds = false;
-        prevL0MinCx = Integer.MAX_VALUE;
-        prevL0MaxCx = Integer.MIN_VALUE;
-        prevL0MinCz = Integer.MAX_VALUE;
-        prevL0MaxCz = Integer.MIN_VALUE;
         hasSuperRefreshState = false;
+        superRefreshPendingLoad = false;
+        superRefreshPendingReadableVer = Long.MIN_VALUE;
+        superRefreshStartedForRev = Long.MIN_VALUE;
         hasCoarsenState = false;
         lastCoarsenTruncated = false;
         coarsenDirtyAfterSuperRefresh = false;
@@ -454,28 +456,24 @@ public final class CutSetSolverPacingState {
         return cruisePhaseDeferredRefines;
     }
 
+    private long cappedPhaseBudget(long capNanos) {
+        return softNonUrgentBudgetNanos > 0L ? Math.min(capNanos, softNonUrgentBudgetNanos) : 0L;
+    }
+
     long coarsenScanBudgetNanos() {
-        return softNonUrgentBudgetNanos > 0L
-                ? Math.min(COARSEN_SCAN_BUDGET_NANOS, softNonUrgentBudgetNanos)
-                : 0L;
+        return cappedPhaseBudget(COARSEN_SCAN_BUDGET_NANOS);
     }
 
     long coarsenCommitBudgetNanos() {
-        return softNonUrgentBudgetNanos > 0L
-                ? Math.min(COARSEN_COMMIT_BUDGET_NANOS, softNonUrgentBudgetNanos)
-                : 0L;
+        return cappedPhaseBudget(COARSEN_COMMIT_BUDGET_NANOS);
     }
 
     long refineScanBudgetNanos() {
-        return softNonUrgentBudgetNanos > 0L
-                ? Math.min(REFINE_SCAN_BUDGET_NANOS, softNonUrgentBudgetNanos)
-                : 0L;
+        return cappedPhaseBudget(REFINE_SCAN_BUDGET_NANOS);
     }
 
     long refineCommitBudgetNanos() {
-        return softNonUrgentBudgetNanos > 0L
-                ? Math.min(REFINE_COMMIT_BUDGET_NANOS, softNonUrgentBudgetNanos)
-                : 0L;
+        return cappedPhaseBudget(REFINE_COMMIT_BUDGET_NANOS);
     }
 
     /**
@@ -662,11 +660,8 @@ public final class CutSetSolverPacingState {
                 refineBudgetDeferredThisSweep = true;
                 return true;
             }
-            if (structuralCommitted > 0) {
-                consecutiveRefineBudgetDeferrals = 0;
-                return true;
-            }
-            if ((System.nanoTime() - commitStartNs) >= EXPIRED_REFINE_COMMIT_FLOOR_NANOS) {
+            if (structuralCommitted > 0
+                    || (System.nanoTime() - commitStartNs) >= EXPIRED_REFINE_COMMIT_FLOOR_NANOS) {
                 consecutiveRefineBudgetDeferrals = 0;
                 return true;
             }
@@ -676,13 +671,11 @@ public final class CutSetSolverPacingState {
     }
 
     int maxCoarsenOps(int pressureRetireNeeded) {
-        if (isSprintFlightBudgetOverrideActive()) {
-            return Math.max(256, pressureRetireNeeded + 256);
-        }
-        if (isFastFlightBudgetOverrideActive()) {
-            return Math.max(128, pressureRetireNeeded + 128);
-        }
-        return Math.max(64, pressureRetireNeeded + 64);
+        int floor =
+                isSprintFlightBudgetOverrideActive()
+                        ? 256
+                        : (isFastFlightBudgetOverrideActive() ? 128 : 64);
+        return Math.max(floor, pressureRetireNeeded + floor);
     }
 
     int maxCoarsenScanPerFrame() {
@@ -912,30 +905,32 @@ public final class CutSetSolverPacingState {
         boolean curNonEmpty = curMinX <= curMaxX && curMinZ <= curMaxZ;
         boolean prevNonEmpty = prevL0MinCx <= prevL0MaxCx && prevL0MinCz <= prevL0MaxCz;
         if (!curNonEmpty && !prevNonEmpty) {
-            out4[0] = Integer.MAX_VALUE;
-            out4[1] = Integer.MIN_VALUE;
-            out4[2] = Integer.MAX_VALUE;
-            out4[3] = Integer.MIN_VALUE;
-            return true;
+            return writeAabb(
+                    out4,
+                    Integer.MAX_VALUE,
+                    Integer.MIN_VALUE,
+                    Integer.MAX_VALUE,
+                    Integer.MIN_VALUE);
         }
         if (!prevNonEmpty) {
-            out4[0] = curMinX;
-            out4[1] = curMaxX;
-            out4[2] = curMinZ;
-            out4[3] = curMaxZ;
-            return true;
+            return writeAabb(out4, curMinX, curMaxX, curMinZ, curMaxZ);
         }
         if (!curNonEmpty) {
-            out4[0] = prevL0MinCx;
-            out4[1] = prevL0MaxCx;
-            out4[2] = prevL0MinCz;
-            out4[3] = prevL0MaxCz;
-            return true;
+            return writeAabb(out4, prevL0MinCx, prevL0MaxCx, prevL0MinCz, prevL0MaxCz);
         }
-        out4[0] = Math.min(curMinX, prevL0MinCx);
-        out4[1] = Math.max(curMaxX, prevL0MaxCx);
-        out4[2] = Math.min(curMinZ, prevL0MinCz);
-        out4[3] = Math.max(curMaxZ, prevL0MaxCz);
+        return writeAabb(
+                out4,
+                Math.min(curMinX, prevL0MinCx),
+                Math.max(curMaxX, prevL0MaxCx),
+                Math.min(curMinZ, prevL0MinCz),
+                Math.max(curMaxZ, prevL0MaxCz));
+    }
+
+    private static boolean writeAabb(int[] out4, int minX, int maxX, int minZ, int maxZ) {
+        out4[0] = minX;
+        out4[1] = maxX;
+        out4[2] = minZ;
+        out4[3] = maxZ;
         return true;
     }
 
@@ -977,39 +972,37 @@ public final class CutSetSolverPacingState {
                 && mask instanceof ColumnEmptyMaskTable;
     }
 
+    private static PrimitiveLongHashSet resetSet(PrimitiveLongHashSet s, int maxCap) {
+        s.clearAndTrim(maxCap);
+        return s;
+    }
+
     PrimitiveLongHashSet acquireHideSet() {
-        hideSetScratch.clearAndTrim(256);
-        return hideSetScratch;
+        return resetSet(hideSetScratch, 256);
     }
 
     PrimitiveLongHashSet acquireUnhideSet() {
-        unhideSetScratch.clearAndTrim(256);
-        return unhideSetScratch;
+        return resetSet(unhideSetScratch, 256);
     }
 
     PrimitiveLongHashSet acquireRetireSet() {
-        retireSetScratch.clearAndTrim(512);
-        return retireSetScratch;
+        return resetSet(retireSetScratch, 512);
     }
 
     PrimitiveLongHashSet acquireUploadedKeySet() {
-        uploadedKeySetScratch.clearAndTrim(512);
-        return uploadedKeySetScratch;
+        return resetSet(uploadedKeySetScratch, 512);
     }
 
     PrimitiveLongHashSet acquireSeenKeys() {
-        seenKeysScratch.clearAndTrim(512);
-        return seenKeysScratch;
+        return resetSet(seenKeysScratch, 512);
     }
 
     PrimitiveLongHashSet acquireCompletedCols() {
-        completedColsScratch.clearAndTrim(256);
-        return completedColsScratch;
+        return resetSet(completedColsScratch, 256);
     }
 
     PrimitiveLongHashSet acquireBlockedCols() {
-        blockedColsScratch.clearAndTrim(256);
-        return blockedColsScratch;
+        return resetSet(blockedColsScratch, 256);
     }
 
     PrimitiveLongList acquirePrimDescScratch() {
@@ -1243,28 +1236,64 @@ public final class CutSetSolverPacingState {
         }
     }
 
-    private boolean needsSuperRefreshRevision(long dataRev, boolean dataRevisionChanged) {
-        return dataRevisionChanged
-                && !(hasSuperRefreshState
+    private boolean needsSuperRefreshRevision(
+            long dataRev, long readableVer, boolean dataRevisionChanged) {
+        return (superRefreshPendingLoad && readableVer != superRefreshPendingReadableVer)
+                || (!hasSuperRefreshState
+                        && !superRefreshPendingLoad
                         && dataRev > 0L
-                        && dataRev == lastSuperRefreshDataRevision);
+                        && lastSuperRefreshDataRevision != dataRev
+                        && superRefreshStartedForRev == dataRev)
+                || (dataRevisionChanged
+                        && !(hasSuperRefreshState
+                                && dataRev > 0L
+                                && dataRev == lastSuperRefreshDataRevision));
     }
 
     boolean shouldRefreshUpdatedSuperNodes(long dataRev, boolean dataRevisionChanged) {
-        return cruiseSolverPhase != CruiseSolverPhase.L0_MASK_RECONCILE_ONLY
-                && needsSuperRefreshRevision(dataRev, dataRevisionChanged);
+        return shouldRefreshUpdatedSuperNodes(dataRev, Long.MIN_VALUE, dataRevisionChanged);
     }
 
-    boolean isSuperRefreshDeferredByPhase(long dataRev, boolean dataRevisionChanged) {
-        return cruiseSolverPhase == CruiseSolverPhase.L0_MASK_RECONCILE_ONLY
-                && needsSuperRefreshRevision(dataRev, dataRevisionChanged);
+    boolean shouldRefreshUpdatedSuperNodes(
+            long dataRev, long readableVer, boolean dataRevisionChanged) {
+        return cruiseSolverPhase != CruiseSolverPhase.L0_MASK_RECONCILE_ONLY
+                && needsSuperRefreshRevision(dataRev, readableVer, dataRevisionChanged);
+    }
+
+    boolean isSuperRefreshDeferredByPhase(
+            long dataRev, long readableVer, boolean dataRevisionChanged) {
+        boolean deferred =
+                cruiseSolverPhase == CruiseSolverPhase.L0_MASK_RECONCILE_ONLY
+                        && needsSuperRefreshRevision(dataRev, readableVer, dataRevisionChanged);
+        if (deferred && dataRev > 0L) {
+            hasSuperRefreshState = false;
+            superRefreshStartedForRev = dataRev;
+        }
+        return deferred;
     }
 
     void recordSuperRefresh(
-            long dataRev, boolean completedWithoutCap, boolean emittedSuperRefresh) {
+            long dataRev,
+            long readableVer,
+            boolean completedCleanly,
+            boolean anyLoadPending,
+            boolean emittedSuperRefresh) {
         if (emittedSuperRefresh) coarsenDirtyAfterSuperRefresh = true;
-        hasSuperRefreshState = completedWithoutCap;
-        if (completedWithoutCap) lastSuperRefreshDataRevision = dataRev;
+        hasSuperRefreshState = completedCleanly;
+        if (completedCleanly) {
+            lastSuperRefreshDataRevision = dataRev;
+            superRefreshPendingLoad = false;
+            superRefreshPendingReadableVer = Long.MIN_VALUE;
+            superRefreshStartedForRev = Long.MIN_VALUE;
+        } else {
+            superRefreshPendingLoad = anyLoadPending;
+            superRefreshPendingReadableVer = anyLoadPending ? readableVer : Long.MIN_VALUE;
+            if (dataRev > 0L) superRefreshStartedForRev = dataRev;
+        }
+    }
+
+    void markCoarsenDirtyAfterUrgentBackfill() {
+        coarsenDirtyAfterSuperRefresh = true;
     }
 
     void markCoarsenDeferredByCoverage(long dataRev) {
@@ -1329,28 +1358,20 @@ public final class CutSetSolverPacingState {
             skippedCoarsenSweeps++;
             return false;
         }
+        boolean moved =
+                horizMoveSq(camera.camX(), camera.camZ(), lastCoarsenCamX, lastCoarsenCamZ) > 0.0
+                        || Math.abs(camera.camY() - lastCoarsenCamY) > 0.0;
         boolean fresh =
                 urgent
                         || wakeup
                         || isCoarsenCameraMoved(camera, radii)
-                        || ((horizMoveSq(
-                                                        camera.camX(),
-                                                        camera.camZ(),
-                                                        lastCoarsenCamX,
-                                                        lastCoarsenCamZ)
-                                                > 0.0
-                                        || Math.abs(camera.camY() - lastCoarsenCamY) > 0.0)
-                                && ++framesSinceLastCoarsen >= COARSEN_MAX_SKIP_FRAMES);
-        if (fresh) {
-            coarsenDirtyAfterSuperRefresh = false;
-            coarsenDeferredByCoverage = false;
-            coarsenRemainingInCycle = 0;
-            dormantCoarsenRemainingInCycle = 0;
-            dormantCoarsenDoneInCycle = false;
-            fine1mCoarsenDoneInCycle = false;
-            return true;
-        }
-        if (lastCoarsenTruncated) {
+                        || (moved && ++framesSinceLastCoarsen >= COARSEN_MAX_SKIP_FRAMES);
+        if (fresh || lastCoarsenTruncated) {
+            if (fresh) {
+                coarsenDirtyAfterSuperRefresh = false;
+                coarsenDeferredByCoverage = false;
+                coarsenRemainingInCycle = 0;
+            }
             dormantCoarsenRemainingInCycle = 0;
             dormantCoarsenDoneInCycle = false;
             fine1mCoarsenDoneInCycle = false;

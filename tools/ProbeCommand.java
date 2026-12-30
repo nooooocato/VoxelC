@@ -1017,6 +1017,7 @@ public final class ProbeCommand {
         long start = System.currentTimeMillis();
         long effectiveTimeoutMs = timeoutMs;
         boolean scaledBudget = false;
+        boolean sawPending = false;
         while (System.currentTimeMillis() - start < effectiveTimeoutMs) {
             String st = VoxelCDebugCli.get(http, port, "/api/automation/status", 10).body();
             if (!scaledBudget) {
@@ -1031,7 +1032,7 @@ public final class ProbeCommand {
                     && VoxelCDebugCli.extractInt(st, "terrainPendingUploadCount", 0) == 0
                     && VoxelCDebugCli.extractInt(st, "vanillaChunksCompiling", 0) == 0
                     && VoxelCDebugCli.extractInt(st, "vclodCoarsenBlockingPages", 0) == 0) {
-                if (VoxelCDebugCli.extractInt(st, "steadyFrames", 0) < 3) {
+                if (sawPending || VoxelCDebugCli.extractInt(st, "steadyFrames", 0) < 3) {
                     VoxelCDebugCli.post(
                             http,
                             port,
@@ -1047,6 +1048,9 @@ public final class ProbeCommand {
                         && VoxelCDebugCli.extractInt(after, "vclodCoarsenBlockingPages", 0) == 0) {
                     return;
                 }
+                sawPending = true;
+            } else {
+                sawPending = true;
             }
             Thread.sleep(150L);
         }

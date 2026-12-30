@@ -263,6 +263,7 @@ final class CutSetCowReplacementPlanner {
             PyramidResidencyCache cache,
             PyramidDataSource dataSource,
             long dataRev,
+            long readableVer,
             boolean dataRevisionChanged,
             CutSetSolverPacingState pacing,
             PrimitiveLongHashSet retireSet,
@@ -274,15 +275,18 @@ final class CutSetCowReplacementPlanner {
             boolean[] pendingWork) {
         if (pacing == null
                 ? !dataRevisionChanged
-                : !pacing.shouldRefreshUpdatedSuperNodes(dataRev, dataRevisionChanged)) {
+                : !pacing.shouldRefreshUpdatedSuperNodes(
+                        dataRev, readableVer, dataRevisionChanged)) {
             if (pacing != null
-                    && pacing.isSuperRefreshDeferredByPhase(dataRev, dataRevisionChanged)) {
+                    && pacing.isSuperRefreshDeferredByPhase(
+                            dataRev, readableVer, dataRevisionChanged)) {
                 pendingWork[0] = true;
             }
             return;
         }
         int refreshed = 0;
         boolean capped = false;
+        boolean anyLoadPending = false;
         for (PyramidResidencyCache.NodeEntry e : cache.allEntries()) {
             if (e.nodeShift <= 0
                     || e.derivedChild
@@ -291,6 +295,10 @@ final class CutSetCowReplacementPlanner {
                 continue;
             }
             if (!dataSource.hasNodeData(e.canonicalKey, e.tier)) {
+                if (dataSource.isDataLoadPending(e.canonicalKey, e.tier)) {
+                    anyLoadPending = true;
+                    pendingWork[0] = true;
+                }
                 continue;
             }
             int liveVq = Math.max(0, dataSource.estimatedVoxelQuads(e.canonicalKey, e.tier));
@@ -323,7 +331,12 @@ final class CutSetCowReplacementPlanner {
             refreshed++;
         }
         if (pacing != null) {
-            pacing.recordSuperRefresh(dataRev, !capped, refreshed > 0);
+            pacing.recordSuperRefresh(
+                    dataRev,
+                    readableVer,
+                    !capped && !anyLoadPending,
+                    anyLoadPending && !capped,
+                    refreshed > 0);
         }
     }
 

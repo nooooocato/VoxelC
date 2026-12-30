@@ -301,6 +301,9 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
         VclodSuperNodePageCache.CachedSuperNodePage page =
                 diskCache.getCachedSuperNodePage(shift, px, pz);
         if (page == null) {
+            if (diskCache.hasPyramidPage(shift, px, pz)) {
+                diskCache.requestAsyncSuperNodePageLoad(shift, px, pz);
+            }
             return false;
         }
         VclodSuperNodePageCache.IndexedSuperNode indexed = page.findIndexed(superCanon);

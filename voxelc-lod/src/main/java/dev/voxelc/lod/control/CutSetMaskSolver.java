@@ -412,6 +412,11 @@ public final class CutSetMaskSolver {
                     stats,
                     pendingWork);
         }
+        int rootShift = camera.maxActiveLod() <= 1 ? 0 : camera.maxActiveLod();
+        if (rootShift > 0 && hasFallbackL1Roots) {
+            collectDormantAncestorsForOrphanFallbacks(
+                    cache, dataSource, rootShift, retireSet, parentsWithVacatedL0, pendingWork);
+        }
 
         // Phase 3: 0 B Coarsening (distance-based, zoom-exit, vacated-L0 full-coarsen, and
         // pressure-driven).
@@ -473,6 +478,7 @@ public final class CutSetMaskSolver {
                 cache,
                 dataSource,
                 dataRev,
+                readableVer,
                 dataRevisionChanged,
                 pacing,
                 retireSet,
@@ -512,6 +518,9 @@ public final class CutSetMaskSolver {
                         retireSet,
                         stats,
                         pendingWork);
+        if (usedUrgent > 0 && pacing != null) {
+            pacing.markCoarsenDirtyAfterUrgentBackfill();
+        }
         pacedBudget = Math.max(0, pacedBudget - usedUrgent);
         if (pacing != null) {
             pacedBudget =
@@ -622,7 +631,6 @@ public final class CutSetMaskSolver {
 
         if (!directive.admissionPaused()
                 && (pacing == null || !pacing.stagedUploader.hasActiveStage())) {
-            int rootShift = camera.maxActiveLod() <= 1 ? 0 : camera.maxActiveLod();
             RootHorizonGridScanner.admitDeferredFallbackLod1Roots(
                     rootScanner,
                     missingFallbackRoots,
@@ -2027,6 +2035,63 @@ public final class CutSetMaskSolver {
                 Math.max(0, dataSource.estimatedVoxelQuads(stripped, tier)),
                 Math.max(0, dataSource.estimatedGeneralQuads(stripped, tier)),
                 frameIndex);
+    }
+
+    private static void collectDormantAncestorsForOrphanFallbacks(
+            PyramidResidencyCache cache,
+            PyramidDataSource dataSource,
+            int rootShift,
+            PrimitiveLongHashSet retireSet,
+            List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
+            boolean[] pendingWork) {
+        PrimitiveLongHashSet seenParents = null;
+        for (int i = 0, n = cache.rootCount(); i < n; i++) {
+            PyramidResidencyCache.NodeEntry fb = cache.rootEntryAt(i);
+            if (fb == null
+                    || fb.nodeShift != 0
+                    || fb.tier != ResidencyTier.L1_2M
+                    || containsKey(retireSet, fb.tieredKey)) {
+                continue;
+            }
+            int fbSx = PackedNodeKey.originSectionX(fb.canonicalKey);
+            int fbSy = PackedNodeKey.originSectionY(fb.canonicalKey);
+            int fbSz = PackedNodeKey.originSectionZ(fb.canonicalKey);
+            for (int pShift = 2; pShift <= rootShift; pShift++) {
+                long ancKey =
+                        PackedNodeKey.withTier(
+                                PackedNodeKey.fromSection(pShift, fbSx, fbSy, fbSz),
+                                ResidencyTier.SUPER);
+                PyramidResidencyCache.NodeEntry anc = cache.entry(ancKey);
+                if (anc == null
+                        || anc.state != PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN
+                        || containsKey(retireSet, ancKey)) {
+                    continue;
+                }
+                if (pShift >= 3) {
+                    int childShift = pShift - 1;
+                    long childCanon = PackedNodeKey.fromSection(childShift, fbSx, fbSy, fbSz);
+                    long childTiered = PackedNodeKey.withTier(childCanon, ResidencyTier.SUPER);
+                    if (!cache.isResident(childTiered) && !containsKey(retireSet, childTiered)) {
+                        if (dataSource.hasNodeData(childCanon, ResidencyTier.SUPER)) {
+                            if (seenParents == null) {
+                                seenParents =
+                                        new PrimitiveLongHashSet(
+                                                Math.max(4, parentsWithVacatedL0.size() * 2 + 4));
+                                for (int j = 0, m = parentsWithVacatedL0.size(); j < m; j++) {
+                                    seenParents.add(parentsWithVacatedL0.get(j).tieredKey);
+                                }
+                            }
+                            if (seenParents.add(ancKey)) {
+                                parentsWithVacatedL0.add(anc);
+                            }
+                        } else if (dataSource.isDataLoadPending(childCanon, ResidencyTier.SUPER)) {
+                            pendingWork[0] = true;
+                        }
+                    }
+                }
+                break;
+            }
+        }
     }
 
     private static int coarsenParent(

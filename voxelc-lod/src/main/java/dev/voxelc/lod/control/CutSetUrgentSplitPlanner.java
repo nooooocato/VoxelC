@@ -255,7 +255,8 @@ final class CutSetUrgentSplitPlanner {
             ColumnEmptyMaskView mask,
             PyramidDataSource dataSource,
             PyramidResidencyCache cache,
-            PrimitiveLongHashSet retireSet) {
+            PrimitiveLongHashSet retireSet,
+            boolean[] outCanDeferDormant) {
         if (childShift <= 0) {
             return null;
         }
@@ -267,6 +268,8 @@ final class CutSetUrgentSplitPlanner {
         int maxNy = Math.floorDiv(camera.maxSecY(), step);
         long subColKey = PackedNodeKey.columnKey(childShift, childNx, childNz);
         PrimitiveLongHashSet forced = null;
+        boolean anyRefinedSibling = false;
+        boolean anyUnreadyFallbackOrL0 = false;
         for (int ny = maxNy; ny >= minNy; ny--) {
             long childCanonical = PackedNodeKey.pack(childShift, childNx, childNz, ny);
             long childTiered = PackedNodeKey.withTier(childCanonical, ResidencyTier.SUPER);
@@ -288,20 +291,22 @@ final class CutSetUrgentSplitPlanner {
             }
             CutSetMaskSolver.L0Coverage cov =
                     CutSetMaskSolver.classifyL0Coverage(childCanonical, mask, dataSource);
+            boolean unreadyFallback =
+                    hasFallback
+                            && cov == CutSetMaskSolver.L0Coverage.NONE
+                            && !CutSetFallbackHandoffPlanner.canDirectCoarseHandoff(
+                                    childCanonical,
+                                    childLod,
+                                    cov,
+                                    camera,
+                                    radii,
+                                    cache,
+                                    dataSource,
+                                    retireSet);
+            anyRefinedSibling |= existingSplit;
+            anyUnreadyFallbackOrL0 |= cov != CutSetMaskSolver.L0Coverage.NONE || unreadyFallback;
             boolean mustSplit =
-                    existingSplit
-                            || cov == CutSetMaskSolver.L0Coverage.PARTIAL
-                            || (hasFallback
-                                    && cov == CutSetMaskSolver.L0Coverage.NONE
-                                    && !CutSetFallbackHandoffPlanner.canDirectCoarseHandoff(
-                                            childCanonical,
-                                            childLod,
-                                            cov,
-                                            camera,
-                                            radii,
-                                            cache,
-                                            dataSource,
-                                            retireSet));
+                    existingSplit || cov == CutSetMaskSolver.L0Coverage.PARTIAL || unreadyFallback;
             if (mustSplit) {
                 if (forced == null) {
                     forced = new PrimitiveLongHashSet(4);
@@ -321,6 +326,9 @@ final class CutSetUrgentSplitPlanner {
                                     forced);
                 }
             }
+        }
+        if (outCanDeferDormant != null) {
+            outCanDeferDormant[0] = anyRefinedSibling && !anyUnreadyFallbackOrL0;
         }
         return forced;
     }
@@ -383,9 +391,11 @@ final class CutSetUrgentSplitPlanner {
         PrimitiveLongList colFallbackRetires = new PrimitiveLongList();
         List<CutSetMaskSolver.PlannedHandoffRetire> colHandoffRetires = new ArrayList<>(4);
         int[] colDerived = {0};
+        boolean[] subColCanDeferDormant = {false};
 
         for (int sx = x0; sx < x0 + ext; sx += step) {
             for (int sz = z0; sz < z0 + ext; sz += step) {
+                subColCanDeferDormant[0] = false;
                 PrimitiveLongHashSet subForcedSplitCols =
                         childShift > 0
                                 ? collectSubColumnForcedSplits(
@@ -397,7 +407,8 @@ final class CutSetUrgentSplitPlanner {
                                         mask,
                                         dataSource,
                                         cache,
-                                        retireSet)
+                                        retireSet,
+                                        subColCanDeferDormant)
                                 : null;
                 colUploads.clear();
                 colPlanned.clear();
@@ -568,37 +579,53 @@ final class CutSetUrgentSplitPlanner {
                                         false,
                                         true));
                         colHides.add(childTiered);
-                        boolean ok =
-                                CutSetFallbackHandoffPlanner.collectRecursiveSplitForBootstrap(
-                                        childTiered,
-                                        childCanonical,
-                                        childShift,
-                                        mid.lodLevel(),
-                                        frameIndex,
-                                        camera,
-                                        radii,
-                                        cache,
-                                        mask,
-                                        dataSource,
-                                        colBudget,
-                                        false,
-                                        true,
-                                        colUploads,
-                                        colPlanned,
-                                        colHides,
-                                        colReparents,
-                                        colFallbackRetires,
-                                        colHandoffRetires,
-                                        uploadedKeySet,
-                                        retireSet,
-                                        colDerived,
-                                        null,
-                                        null,
-                                        null,
-                                        subForcedSplitCols);
-                        if (!ok || colUploads.size() > colBudget) {
-                            colComplete = false;
-                            break;
+                        boolean deferDormant =
+                                forceSplit
+                                        && hasFallback
+                                        && subColCanDeferDormant[0]
+                                        && cov == CutSetMaskSolver.L0Coverage.NONE
+                                        && CutSetFallbackHandoffPlanner.canDirectCoarseHandoff(
+                                                childCanonical,
+                                                childLod,
+                                                cov,
+                                                camera,
+                                                radii,
+                                                cache,
+                                                dataSource,
+                                                retireSet);
+                        if (!deferDormant) {
+                            boolean ok =
+                                    CutSetFallbackHandoffPlanner.collectRecursiveSplitForBootstrap(
+                                            childTiered,
+                                            childCanonical,
+                                            childShift,
+                                            mid.lodLevel(),
+                                            frameIndex,
+                                            camera,
+                                            radii,
+                                            cache,
+                                            mask,
+                                            dataSource,
+                                            colBudget,
+                                            false,
+                                            true,
+                                            colUploads,
+                                            colPlanned,
+                                            colHides,
+                                            colReparents,
+                                            colFallbackRetires,
+                                            colHandoffRetires,
+                                            uploadedKeySet,
+                                            retireSet,
+                                            colDerived,
+                                            null,
+                                            null,
+                                            null,
+                                            subForcedSplitCols);
+                            if (!ok || colUploads.size() > colBudget) {
+                                colComplete = false;
+                                break;
+                            }
                         }
                     } else {
                         CutSetMaskSolver.ChildTicketOutcome outcome =

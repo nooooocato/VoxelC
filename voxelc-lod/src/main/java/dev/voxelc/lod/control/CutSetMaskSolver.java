@@ -1100,22 +1100,26 @@ public final class CutSetMaskSolver {
                         stats);
 
         if (rootScanner != null && remaining > 0 && rootScanner.hasPendingRemovedColumns(mask)) {
-            remaining =
-                    rootScanner.admitPriorityHandoffLod1Roots(
-                            rootShift,
-                            frameIndex,
-                            camera,
-                            radii,
-                            mask,
-                            dataSource,
-                            cache,
-                            remaining,
-                            uploads,
-                            plannedUploads,
-                            uploadedKeySet,
-                            hideSet,
-                            retireSet,
-                            rootPending);
+            if (pacing != null && pacing.stagedUploader.isRootStageActive()) {
+                rootPending[0] = true;
+            } else {
+                remaining =
+                        rootScanner.admitPriorityHandoffLod1Roots(
+                                rootShift,
+                                frameIndex,
+                                camera,
+                                radii,
+                                mask,
+                                dataSource,
+                                cache,
+                                remaining,
+                                uploads,
+                                plannedUploads,
+                                uploadedKeySet,
+                                hideSet,
+                                retireSet,
+                                rootPending);
+            }
         }
         return remaining;
     }

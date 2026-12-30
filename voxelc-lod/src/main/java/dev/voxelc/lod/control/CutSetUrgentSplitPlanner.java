@@ -680,6 +680,7 @@ final class CutSetUrgentSplitPlanner {
                                 colPlanned,
                                 cache,
                                 hideSet,
+                                unhideSet,
                                 retireSet)) {
                     colComplete = false;
                 }
@@ -898,6 +899,7 @@ final class CutSetUrgentSplitPlanner {
             List<CutSetMaskSolver.PlannedUpload> colPlanned,
             PyramidResidencyCache cache,
             PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
             PrimitiveLongHashSet retireSet) {
         int plannedLod = -1;
         for (int i = 0, n = colPlanned.size(); i < n; i++) {
@@ -914,20 +916,44 @@ final class CutSetUrgentSplitPlanner {
             return false;
         }
         for (int sy = minSecY; sy <= maxSecY; sy++) {
-            long l1Tiered =
-                    PackedNodeKey.withTier(PackedNodeKey.packLod0(sx, sy, sz), ResidencyTier.L1_2M);
-            if ((retireSet != null && CutSetMaskSolver.containsKey(retireSet, l1Tiered))
-                    || (hideSet != null && CutSetMaskSolver.containsKey(hideSet, l1Tiered))) {
-                continue;
-            }
-            PyramidResidencyCache.NodeEntry e = cache.entry(l1Tiered);
-            if (e != null
-                    && e.state == PyramidResidencyCache.NodeResidencyState.ACTIVE
-                    && e.lodLevel != plannedLod) {
+            long canonical = PackedNodeKey.packLod0(sx, sy, sz);
+            if (isConflictingActiveOrUnhidingTier(
+                            PackedNodeKey.withTier(canonical, ResidencyTier.L1_2M),
+                            plannedLod,
+                            cache,
+                            hideSet,
+                            unhideSet,
+                            retireSet)
+                    || isConflictingActiveOrUnhidingTier(
+                            PackedNodeKey.withTier(canonical, ResidencyTier.L1_1M),
+                            plannedLod,
+                            cache,
+                            hideSet,
+                            unhideSet,
+                            retireSet)) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static boolean isConflictingActiveOrUnhidingTier(
+            long tieredKey,
+            int plannedLod,
+            PyramidResidencyCache cache,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
+            PrimitiveLongHashSet retireSet) {
+        if ((retireSet != null && CutSetMaskSolver.containsKey(retireSet, tieredKey))
+                || (hideSet != null && CutSetMaskSolver.containsKey(hideSet, tieredKey))) {
+            return false;
+        }
+        PyramidResidencyCache.NodeEntry e = cache.entry(tieredKey);
+        if (e == null || e.lodLevel == plannedLod) {
+            return false;
+        }
+        return e.state == PyramidResidencyCache.NodeResidencyState.ACTIVE
+                || (unhideSet != null && CutSetMaskSolver.containsKey(unhideSet, tieredKey));
     }
 
     private static boolean hasActiveDerivedL1InColumn(

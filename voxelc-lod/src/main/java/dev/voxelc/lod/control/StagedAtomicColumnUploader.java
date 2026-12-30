@@ -104,10 +104,6 @@ final class StagedAtomicColumnUploader {
         this.activeSampleCanonicalKey = sampleCanonicalKey;
     }
 
-    void recordStagedUploaded(long tieredKey) {
-        recordStagedUploaded(tieredKey, false, 0);
-    }
-
     void recordStagedUploaded(long tieredKey, boolean derivedChild, int lodLevel) {
         stagedResidentKeys.add(tieredKey);
         if (derivedChild) {
@@ -428,7 +424,8 @@ final class StagedAtomicColumnUploader {
                 currentPlanKeysScratch.add(groupPlanned.get(i).ticket().tieredNodeKey());
             }
             stagedResidentKeys.forEach(k -> {
-                if (!currentPlanKeysScratch.contains(k)) {
+                if (!currentPlanKeysScratch.contains(k)
+                        && (cache == null || !cache.isResident(k))) {
                     retireSet.add(k);
                 }
             });
@@ -443,8 +440,13 @@ final class StagedAtomicColumnUploader {
             if (resumingThisColumn && stagedResidentKeys.contains(key)) {
                 CutSetMaskSolver.PlannedUpload commitPu = pu;
                 long stagedDerivedLod = stagedDerivedLodByKey.getOrDefault(key, -1L);
-                if (stagedDerivedLod >= 0L && !pu.ticket().derivedChild()) {
-                    commitPu = withDerivedLod(pu, (int) stagedDerivedLod);
+                if (stagedDerivedLod >= 0L
+                        && (!pu.ticket().derivedChild()
+                                || pu.ticket().lodLevel() != (int) stagedDerivedLod)) {
+                    commitPu = withResolvedLod(pu, (int) stagedDerivedLod, true);
+                } else if (stagedDerivedLod < 0L && pu.ticket().derivedChild()) {
+                    int nativeLod = pu.ticket().nodeShift() == 0 ? 1 : pu.ticket().nodeShift();
+                    commitPu = withResolvedLod(pu, nativeLod, false);
                 }
                 outStagedCommitUploads.add(commitPu);
                 stagedCommitted++;
@@ -635,7 +637,7 @@ final class StagedAtomicColumnUploader {
                     stagedColLod.getOrDefault(
                             horizontalGroupColumnKey(pu.ticket().tieredNodeKey()), -1L);
             if (prevLod > pu.ticket().lodLevel()) {
-                return withDerivedLod(pu, (int) prevLod);
+                return withResolvedLod(pu, (int) prevLod, true);
             }
         }
         return pu;
@@ -708,22 +710,22 @@ final class StagedAtomicColumnUploader {
         return false;
     }
 
-    private static CutSetMaskSolver.PlannedUpload withDerivedLod(
-            CutSetMaskSolver.PlannedUpload pu, int derivedLod) {
+    private static CutSetMaskSolver.PlannedUpload withResolvedLod(
+            CutSetMaskSolver.PlannedUpload pu, int resolvedLod, boolean derivedChild) {
         UploadTicket t = pu.ticket();
-        UploadTicket derivedTicket =
+        UploadTicket resolvedTicket =
                 new UploadTicket(
                         t.tieredNodeKey(),
-                        derivedLod,
+                        resolvedLod,
                         t.nodeShift(),
                         t.fine1m(),
-                        true,
+                        derivedChild,
                         t.replacesExistingSlot(),
                         t.estimatedVoxelQuads(),
                         t.estimatedGeneralQuads(),
                         t.submissionFrame());
         return new CutSetMaskSolver.PlannedUpload(
-                derivedTicket,
+                resolvedTicket,
                 pu.parentTieredKey(),
                 pu.initialState(),
                 pu.zoomBoosted(),

@@ -296,7 +296,7 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
                         unhideSet,
                         retireSet,
                         null));
-        uploader.recordStagedUploaded(k1);
+        uploader.recordStagedUploaded(k1, false, 0);
 
         // Next frame: L0 covered both keys -> empty groupPlanned!
         outU.clear();
@@ -338,7 +338,7 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
                         unhideSet,
                         retireSet,
                         null));
-        vanished.recordStagedUploaded(k1);
+        vanished.recordStagedUploaded(k1, false, 0);
         PyramidResidencyCache emptyCache = new PyramidResidencyCache();
         LodDesiredField.CameraFieldInput cam = cameraAt(8.0, 90.0, 8.0, 4, 48, 2);
         vanished.prioritizeOrInjectActiveRefineStage(
@@ -708,7 +708,7 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
                 new PrimitiveLongHashSet(4),
                 new PrimitiveLongHashSet(4),
                 cache);
-        pacingEmpty.stagedUploader.recordStagedUploaded(stagedKey);
+        pacingEmpty.stagedUploader.recordStagedUploaded(stagedKey, false, 0);
         PrimitiveLongHashSet retireEmpty = new PrimitiveLongHashSet(4);
         CutSetColumnAtomicityPlanner.admitNewInHorizonRootsAtomic(
                 List.of(),
@@ -761,7 +761,7 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
                 new PrimitiveLongHashSet(4),
                 new PrimitiveLongHashSet(4),
                 cache);
-        pacingSwitch.stagedUploader.recordStagedUploaded(stagedKey);
+        pacingSwitch.stagedUploader.recordStagedUploaded(stagedKey, false, 0);
         long rootCanon = PackedNodeKey.pack(2, 0, 5, 0);
         long rootTiered = PackedNodeKey.withTier(rootCanon, ResidencyTier.SUPER);
         RootHorizonGridScanner.RootCandidate pureSkel =
@@ -2811,16 +2811,19 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
 
         // Subcase B: NestedMonotoneResidencyController must never retire a DORMANT_HIDDEN derived
         // super-node with live children when COW native upgrade returns OUTCOME_EMPTY_SHED.
+        int[] emptyShedCowObserved = {0};
         HorizonArenaPort emptyShedArena =
                 new HorizonArenaPort() {
                     @Override
                     public ApplyResult applyDelta(CutSetDelta delta) {
                         byte[] outcomes = new byte[delta.uploads().size()];
                         for (int i = 0; i < delta.uploads().size(); i++) {
-                            outcomes[i] =
-                                    delta.uploads().get(i).replacesExistingSlot()
-                                            ? ApplyResult.OUTCOME_EMPTY_SHED
-                                            : ApplyResult.OUTCOME_UPLOADED;
+                            if (delta.uploads().get(i).replacesExistingSlot()) {
+                                outcomes[i] = ApplyResult.OUTCOME_EMPTY_SHED;
+                                emptyShedCowObserved[0]++;
+                            } else {
+                                outcomes[i] = ApplyResult.OUTCOME_UPLOADED;
+                            }
                         }
                         return new ApplyResult(
                                 0,
@@ -2884,6 +2887,9 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
                         1.0f, 12.0f, 2, 0, 3, false);
         ctrlB.stepFrame(2L, cam, mask, fullColumnDataSource());
         assertTrue(
+                emptyShedCowObserved[0] > 0,
+                "Subcase B must actually exercise a COW replace returning OUTCOME_EMPTY_SHED");
+        assertTrue(
                 ctrlB.cache().isResident(l2Derived),
                 "DORMANT_HIDDEN derived super-node with childCount > 0 must NOT be retired on"
                         + " OUTCOME_EMPTY_SHED COW replace");
@@ -2891,6 +2897,640 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
                 0,
                 ctrlB.cache().auditInvariants(mask, fullColumnDataSource()).orphanedChildCount(),
                 "Live child under DORMANT_HIDDEN derived super-node must never be orphaned");
+    }
+
+    @Test
+    void commitNowOrphanCleanupNeverRetiresLiveResidentSlotAndRootStageGatesPriorityHandoff() {
+        // Subcase A ([R10-B1]): On COMMIT_NOW atomic flip, a previously staged key that became
+        // live in cache mid-staging (and moved from groupPlanned to PlannedReparent) must NEVER be
+        // added to retireSet.
+        StagedAtomicColumnUploader uploader = new StagedAtomicColumnUploader();
+        long l2Parent =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(2, 0, 0, 12), ResidencyTier.SUPER);
+        long l1Sy0 = PackedNodeKey.withTier(PackedNodeKey.packLod0(0, 0, 12), ResidencyTier.L1_2M);
+        long l1Sy1 = PackedNodeKey.withTier(PackedNodeKey.packLod0(0, 1, 12), ResidencyTier.L1_2M);
+        long colKey = StagedAtomicColumnUploader.horizontalGroupColumnKey(l2Parent);
+        CutSetMaskSolver.PlannedUpload puSy0 =
+                new CutSetMaskSolver.PlannedUpload(
+                        ticket(l1Sy0, 1, 0),
+                        l2Parent,
+                        PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                        false,
+                        false,
+                        false);
+        CutSetMaskSolver.PlannedUpload puSy1 =
+                new CutSetMaskSolver.PlannedUpload(
+                        ticket(l1Sy1, 1, 0),
+                        l2Parent,
+                        PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                        false,
+                        false,
+                        false);
+        PyramidResidencyCache cache = new PyramidResidencyCache();
+        assertEquals(
+                StagedAtomicColumnUploader.StageDecision.STAGED_BATCH_EMITTED,
+                uploader.planOrStageColumn(
+                        true,
+                        colKey,
+                        1L,
+                        1,
+                        List.of(puSy0, puSy1),
+                        new ArrayList<>(),
+                        new ArrayList<>(),
+                        new ArrayList<>(),
+                        new PrimitiveLongHashSet(8),
+                        new PrimitiveLongHashSet(8),
+                        new PrimitiveLongHashSet(8),
+                        new PrimitiveLongHashSet(8),
+                        cache));
+        uploader.recordStagedUploaded(l1Sy0, false, 1);
+        uploader.recordStagedUploaded(l1Sy1, false, 1);
+
+        // Mid-staging: l1Sy0 becomes live in cache (so next frame's groupPlanned omits l1Sy0 and
+        // reparents it instead).
+        cache.registerResident(
+                ticket(l1Sy0, 1, 0),
+                PyramidResidencyCache.NO_PARENT,
+                PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                false,
+                false);
+        PrimitiveLongHashSet retireSet = new PrimitiveLongHashSet(8);
+        assertEquals(
+                StagedAtomicColumnUploader.StageDecision.COMMIT_NOW,
+                uploader.planOrStageColumn(
+                        true,
+                        colKey,
+                        2L,
+                        16,
+                        List.of(puSy1),
+                        new ArrayList<>(),
+                        new ArrayList<>(),
+                        new ArrayList<>(),
+                        new PrimitiveLongHashSet(8),
+                        new PrimitiveLongHashSet(8),
+                        new PrimitiveLongHashSet(8),
+                        retireSet,
+                        cache));
+        assertFalse(
+                retireSet.contains(l1Sy0),
+                "COMMIT_NOW orphan cleanup must NEVER retire an already-resident live slot in"
+                        + " cache");
+
+        // Subcase B ([R10-B1] solver gate): While a root bootstrap stage is active (after
+        // emitting Batch 1 with remaining > 0), admitPriorityHandoffLod1Roots must be deferred so
+        // it cannot upload a standalone fallback L1 over an uncommitted staged root key.
+        PyramidResidencyCache solverCache = new PyramidResidencyCache();
+        CutSetSolverPacingState pacing = new CutSetSolverPacingState();
+        pacing.setHostHorizSpeedMps(15.0);
+        pacing.setSoftNonUrgentBudgetNanos(50_000_000L);
+        pacing.setWarmStrictDeadlineEnabled(true);
+        RootHorizonGridScanner scanner = new RootHorizonGridScanner();
+        ColumnEmptyMaskTable mask = new ColumnEmptyMaskTable();
+        // L2 root (shift=2, nx=0, nz=3 => sx in 0..3, sz in 12..15): mark (0, 12) resident in L0
+        // so root coverage is PARTIAL (forcing bootstrap split into 15*2+1 = 31 uploads > warm
+        // cruise stage cap 20), leaving isRootStageActive()=true and remaining > 0 while column
+        // (3, 15) was just removed from L0.
+        mask.setSectionState(0, 0, 12, true, false);
+        mask.setSectionState(3, 0, 15, true, false);
+        mask.removeColumn(3, 15);
+        LodDesiredField.CameraFieldInput cam1 =
+                new LodDesiredField.CameraFieldInput(
+                        8.0, 96.0, 176.0, 0.0, 0.0, 1.0, 70.0f, 70.0f, 720, 3.0f, 4, 24, false,
+                        1.0f, 12.0f, 2, 0, 3, false);
+        LodDesiredField.CameraFieldInput cam2 = cam1;
+        pacing.updateFrameMotion(1L, cam1);
+        long rootCanon = PackedNodeKey.pack(2, 0, 3, 0);
+        PyramidDataSource singleL2RootDs =
+                new PyramidDataSource() {
+                    @Override
+                    public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
+                        int shift = PackedNodeKey.nodeShift(canonicalNodeKey);
+                        if (shift == 2) {
+                            return canonicalNodeKey == rootCanon;
+                        }
+                        if (shift == 0) {
+                            int sx = PackedNodeKey.originSectionX(canonicalNodeKey);
+                            int sy = PackedNodeKey.originSectionY(canonicalNodeKey);
+                            int sz = PackedNodeKey.originSectionZ(canonicalNodeKey);
+                            return sx >= 0 && sx < 4 && sz >= 12 && sz < 16 && (sy == 0 || sy == 1);
+                        }
+                        return false;
+                    }
+
+                    @Override
+                    public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+                        if (tier == ResidencyTier.SUPER) {
+                            return canonicalNodeKey == rootCanon;
+                        }
+                        return tier == ResidencyTier.L1_2M
+                                && hasNonEmptyTerrainInBounds(canonicalNodeKey);
+                    }
+
+                    @Override
+                    public int deltaXzU8(long canonicalNodeKey) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int deltaYU8(long canonicalNodeKey) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return 16;
+                    }
+
+                    @Override
+                    public int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return 0;
+                    }
+
+                    @Override
+                    public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) {
+                        return null;
+                    }
+                };
+        DualWatermarkPressureController.ControlDirective normalDir =
+                new DualWatermarkPressureController.ControlDirective(
+                        2L, false, false, false, 64, 0, true, false, 0.2, 0.2, 1.0);
+        CutSetMaskSolver.SolvePlan plan =
+                CutSetMaskSolver.solve(
+                        2L,
+                        1L,
+                        solverCache,
+                        cam2,
+                        mask,
+                        singleL2RootDs,
+                        normalDir,
+                        128,
+                        3,
+                        List.of(),
+                        false,
+                        scanner,
+                        pacing);
+        assertTrue(
+                pacing.stagedUploader.isRootStageActive(),
+                "Precondition: Frame 2 must activate multi-batch root staging");
+        assertTrue(
+                plan.plannedUploads().stream()
+                        .noneMatch(pu ->
+                                !pu.preUploadOnly()
+                                        && pu.parentTieredKey() == PyramidResidencyCache.NO_PARENT
+                                        && pu.ticket().nodeShift() == 0),
+                "Active root stage must gate admitPriorityHandoffLod1Roots so it cannot emit"
+                        + " standalone fallback L1 roots while root staging is in progress");
+    }
+
+    @Test
+    void fillMissingSubCellsRejectsConflictWithUnhidingL1AndActiveFine1mSibling() {
+        long l2Canon = PackedNodeKey.fromSection(2, 0, 0, 12);
+        long l2Tiered = PackedNodeKey.withTier(l2Canon, ResidencyTier.SUPER);
+        long l1Sy0 = PackedNodeKey.withTier(PackedNodeKey.packLod0(0, 0, 12), ResidencyTier.L1_2M);
+        long l1Sy0Fine =
+                PackedNodeKey.withTier(PackedNodeKey.packLod0(0, 0, 12), ResidencyTier.L1_1M);
+        long l1Sy1 = PackedNodeKey.withTier(PackedNodeKey.packLod0(0, 1, 12), ResidencyTier.L1_2M);
+        LodDesiredField.CameraFieldInput cam =
+                new LodDesiredField.CameraFieldInput(
+                        8.0, 96.0, 8.0, 0.0, 0.0, 1.0, 70.0f, 70.0f, 720, 3.0f, 2, 24, false, 1.0f,
+                        12.0f, 2, 0, 3, false);
+        LodDesiredField.BaselineRingRadii radii = LodDesiredField.solveBaselineRingRadii(cam);
+        ColumnEmptyMaskTable mask = new ColumnEmptyMaskTable();
+
+        // Subcase A: sy=0 is DERIVED L1_2M (lod=2, DORMANT_HIDDEN) scheduled in unhideSet this
+        // frame; sy=1 has native L1 (lod=1). fillMissingSubCells must reject sy=1 to prevent
+        // same-frame mixed ACTIVE lod=2 + lod=1.
+        PyramidResidencyCache cacheA = new PyramidResidencyCache();
+        cacheA.registerResident(
+                ticket(l2Tiered, 2, 2),
+                PyramidResidencyCache.NO_PARENT,
+                PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                false,
+                false);
+        cacheA.entry(l2Tiered).hadL0SkippedChild = true;
+        cacheA.registerResident(
+                new UploadTicket(l1Sy0, 2, 0, false, true, false, 8, 0, 1L),
+                l2Tiered,
+                PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                false,
+                true);
+        PyramidDataSource nativeSy1Only =
+                new PyramidDataSource() {
+                    @Override
+                    public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
+                        int sx = PackedNodeKey.originSectionX(canonicalNodeKey);
+                        int sy = PackedNodeKey.originSectionY(canonicalNodeKey);
+                        int sz = PackedNodeKey.originSectionZ(canonicalNodeKey);
+                        return sx == 0 && sz == 12 && (sy == 0 || sy == 1);
+                    }
+
+                    @Override
+                    public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+                        return tier == ResidencyTier.L1_2M
+                                && PackedNodeKey.originSectionX(canonicalNodeKey) == 0
+                                && PackedNodeKey.originSectionZ(canonicalNodeKey) == 12
+                                && PackedNodeKey.originSectionY(canonicalNodeKey) == 1;
+                    }
+
+                    @Override
+                    public int deltaXzU8(long canonicalNodeKey) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int deltaYU8(long canonicalNodeKey) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return 16;
+                    }
+
+                    @Override
+                    public int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return 0;
+                    }
+
+                    @Override
+                    public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) {
+                        return null;
+                    }
+                };
+        PrimitiveLongHashSet unhideA = new PrimitiveLongHashSet(4);
+        unhideA.add(l1Sy0);
+        List<UploadTicket> uploadsA = new ArrayList<>();
+        CutSetUrgentSplitPlanner.fillMissingSubCells(
+                cacheA.entry(l2Tiered),
+                true,
+                2L,
+                cam,
+                radii,
+                cacheA,
+                mask,
+                nativeSy1Only,
+                32,
+                uploadsA,
+                new ArrayList<>(),
+                new ArrayList<>(),
+                new ArrayList<>(),
+                new PrimitiveLongHashSet(8),
+                new PrimitiveLongHashSet(8),
+                unhideA,
+                new ArrayList<>(),
+                new PrimitiveLongHashSet(8),
+                new int[4],
+                new boolean[] {false});
+        assertTrue(
+                uploadsA.stream().noneMatch(u -> u.tieredNodeKey() == l1Sy1),
+                "fillMissingSubCells must reject NATIVE L1 (lod=1) when sibling sy=0 DERIVED"
+                        + " (lod=2) is scheduled in unhideSet on the same frame");
+
+        // Subcase B: sy=0 has ACTIVE L1_1M (lod=1) with L1_2M DORMANT_HIDDEN; sy=1 lacks native
+        // L1 so backfill would synthesize DERIVED L1_2M (lod=2). Must reject to prevent mixing
+        // ACTIVE L1_1M (lod=1) with ACTIVE DERIVED L1_2M (lod=2).
+        PyramidResidencyCache cacheB = new PyramidResidencyCache();
+        cacheB.registerResident(
+                ticket(l2Tiered, 2, 2),
+                PyramidResidencyCache.NO_PARENT,
+                PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                false,
+                false);
+        cacheB.entry(l2Tiered).hadL0SkippedChild = true;
+        cacheB.registerResident(
+                ticket(l1Sy0, 1, 0),
+                l2Tiered,
+                PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                false,
+                false);
+        cacheB.registerResident(
+                new UploadTicket(l1Sy0Fine, 1, 0, true, false, false, 16, 0, 1L),
+                l1Sy0,
+                PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                false,
+                false);
+        PyramidDataSource baseDs = fullColumnDataSource();
+        PyramidDataSource derivedSy1Only =
+                new PyramidDataSource() {
+                    @Override
+                    public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
+                        int sx = PackedNodeKey.originSectionX(canonicalNodeKey);
+                        int sy = PackedNodeKey.originSectionY(canonicalNodeKey);
+                        int sz = PackedNodeKey.originSectionZ(canonicalNodeKey);
+                        return sx == 0 && sz == 12 && (sy == 0 || sy == 1);
+                    }
+
+                    @Override
+                    public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+                        return tier == ResidencyTier.SUPER;
+                    }
+
+                    @Override
+                    public int deltaXzU8(long canonicalNodeKey) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int deltaYU8(long canonicalNodeKey) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return 16;
+                    }
+
+                    @Override
+                    public int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return 0;
+                    }
+
+                    @Override
+                    public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) {
+                        return rekeyedParentEntry(baseDs, canonicalParentKey);
+                    }
+                };
+        List<UploadTicket> uploadsB = new ArrayList<>();
+        CutSetUrgentSplitPlanner.fillMissingSubCells(
+                cacheB.entry(l2Tiered),
+                true,
+                2L,
+                cam,
+                radii,
+                cacheB,
+                mask,
+                derivedSy1Only,
+                32,
+                uploadsB,
+                new ArrayList<>(),
+                new ArrayList<>(),
+                new ArrayList<>(),
+                new PrimitiveLongHashSet(8),
+                new PrimitiveLongHashSet(8),
+                new PrimitiveLongHashSet(8),
+                new ArrayList<>(),
+                new PrimitiveLongHashSet(8),
+                new int[4],
+                new boolean[] {false});
+        assertTrue(
+                uploadsB.stream().noneMatch(u -> u.tieredNodeKey() == l1Sy1),
+                "fillMissingSubCells must reject DERIVED L1_2M (lod=2) when sibling sy=0 has"
+                        + " ACTIVE L1_1M (lod=1)");
+    }
+
+    @Test
+    void commitNowReconcilesDerivedToDerivedLodMismatchWithStagedVramLod() {
+        // [R10-B3]: Batch 1 stages k1 & k2 as DERIVED from L3 (lod=3). Before 0-upload COMMIT_NOW,
+        // L2 finishes loading so the fresh plan proposes k1 & k2 as DERIVED from L2 (lod=2).
+        // COMMIT_NOW must preserve staged VRAM lod=3 in outStagedCommitUploads so CPU cache and
+        // GPU VRAM never desync.
+        StagedAtomicColumnUploader uploader = new StagedAtomicColumnUploader();
+        long l2Parent =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(2, 0, 0, 12), ResidencyTier.SUPER);
+        long k1 = PackedNodeKey.withTier(PackedNodeKey.packLod0(0, 0, 12), ResidencyTier.L1_2M);
+        long k2 = PackedNodeKey.withTier(PackedNodeKey.packLod0(0, 1, 12), ResidencyTier.L1_2M);
+        long colKey = StagedAtomicColumnUploader.horizontalGroupColumnKey(l2Parent);
+        CutSetMaskSolver.PlannedUpload d3k1 =
+                new CutSetMaskSolver.PlannedUpload(
+                        new UploadTicket(k1, 3, 0, false, true, false, 8, 0, 1L),
+                        l2Parent,
+                        PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                        false,
+                        false,
+                        false);
+        CutSetMaskSolver.PlannedUpload d3k2 =
+                new CutSetMaskSolver.PlannedUpload(
+                        new UploadTicket(k2, 3, 0, false, true, false, 8, 0, 1L),
+                        l2Parent,
+                        PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                        false,
+                        false,
+                        false);
+        assertEquals(
+                StagedAtomicColumnUploader.StageDecision.STAGED_BATCH_EMITTED,
+                uploader.planOrStageColumn(
+                        false,
+                        colKey,
+                        1L,
+                        1,
+                        List.of(d3k1, d3k2),
+                        new ArrayList<>(),
+                        new ArrayList<>(),
+                        new ArrayList<>(),
+                        new PrimitiveLongHashSet(8),
+                        new PrimitiveLongHashSet(8),
+                        new PrimitiveLongHashSet(8),
+                        new PrimitiveLongHashSet(8),
+                        null));
+        uploader.recordStagedUploaded(k1, true, 3);
+        uploader.recordStagedUploaded(k2, true, 3);
+
+        CutSetMaskSolver.PlannedUpload d2k1 =
+                new CutSetMaskSolver.PlannedUpload(
+                        new UploadTicket(k1, 2, 0, false, true, false, 8, 0, 2L),
+                        l2Parent,
+                        PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                        false,
+                        false,
+                        false);
+        CutSetMaskSolver.PlannedUpload d2k2 =
+                new CutSetMaskSolver.PlannedUpload(
+                        new UploadTicket(k2, 2, 0, false, true, false, 8, 0, 2L),
+                        l2Parent,
+                        PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                        false,
+                        false,
+                        false);
+        List<CutSetMaskSolver.PlannedUpload> outStagedCommit = new ArrayList<>();
+        assertEquals(
+                StagedAtomicColumnUploader.StageDecision.COMMIT_NOW,
+                uploader.planOrStageColumn(
+                        false,
+                        colKey,
+                        2L,
+                        16,
+                        List.of(d2k1, d2k2),
+                        new ArrayList<>(),
+                        new ArrayList<>(),
+                        outStagedCommit,
+                        new PrimitiveLongHashSet(8),
+                        new PrimitiveLongHashSet(8),
+                        new PrimitiveLongHashSet(8),
+                        new PrimitiveLongHashSet(8),
+                        null));
+        assertEquals(2, outStagedCommit.size());
+        for (CutSetMaskSolver.PlannedUpload pu : outStagedCommit) {
+            assertTrue(pu.ticket().derivedChild(), "Staged VRAM slot is derived");
+            assertEquals(
+                    3,
+                    pu.ticket().lodLevel(),
+                    "COMMIT_NOW must reconcile DERIVED(lod=2) plan back to actual staged VRAM"
+                            + " lod=3");
+        }
+    }
+
+    @Test
+    void coarseSplitInR1TruncatedFallbackAdvancesResumeCursorInsteadOfLivelocking() {
+        // Root cause of PartialPageRollup:731 flake: when pendingCoarseSplitInR1=true and the
+        // warm 80us fallback scan truncates, sameInputs included !pendingCoarseSplitInR1 so
+        // startColIdx reset to 0 on every subsequent frame forever instead of advancing
+        // fallbackResumeColIndex.
+        RootHorizonGridScanner scanner = new RootHorizonGridScanner();
+        PyramidResidencyCache cache = new PyramidResidencyCache();
+        ColumnEmptyMaskTable mask = new ColumnEmptyMaskTable();
+        LodDesiredField.CameraFieldInput cam =
+                new LodDesiredField.CameraFieldInput(
+                        8.0, 96.0, 8.0, 0.0, 0.0, 1.0, 70.0f, 70.0f, 720, 3.0f, 4, 48, false, 1.0f,
+                        12.0f, 4, 0, 1, false);
+        LodDesiredField.BaselineRingRadii radii = LodDesiredField.solveBaselineRingRadii(cam);
+
+        long l4Canon = PackedNodeKey.fromSection(4, 0, 0, 0);
+        long l4Tiered = PackedNodeKey.withTier(l4Canon, ResidencyTier.SUPER);
+        cache.registerResident(
+                ticket(l4Tiered, 4, 4),
+                PyramidResidencyCache.NO_PARENT,
+                PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                false,
+                false);
+        // Simulate coarse super-node split inside R1 (increments coarseSuperSplitWriteSeq).
+        cache.markHidden(l4Tiered, false);
+
+        // Pre-populate 64 resident fallback L1 columns in page (-1, 0) so admittedColumns==0 while
+        // colTotal==64 (> minColsBeforeTimeCap=24), forcing deterministic 1ns time-cap truncation.
+        long missingPageCanon = PackedNodeKey.fromSection(4, -16, 0, 0);
+        for (int sx = -8; sx < 0; sx++) {
+            for (int sz = 0; sz < 8; sz++) {
+                long l1Tk =
+                        PackedNodeKey.withTier(
+                                PackedNodeKey.packLod0(sx, 0, sz), ResidencyTier.L1_2M);
+                cache.registerResident(
+                        ticket(l1Tk, 1, 0),
+                        PyramidResidencyCache.NO_PARENT,
+                        PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                        false,
+                        false);
+            }
+        }
+        PyramidDataSource ds =
+                new PyramidDataSource() {
+                    @Override
+                    public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
+                        int shift = PackedNodeKey.nodeShift(canonicalNodeKey);
+                        if (shift == 0) {
+                            int sx = PackedNodeKey.originSectionX(canonicalNodeKey);
+                            int sy = PackedNodeKey.originSectionY(canonicalNodeKey);
+                            int sz = PackedNodeKey.originSectionZ(canonicalNodeKey);
+                            return sy == 0 && sx >= -8 && sx < 0 && sz >= 0 && sz < 8;
+                        }
+                        return canonicalNodeKey == l4Canon;
+                    }
+
+                    @Override
+                    public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+                        return tier == ResidencyTier.L1_2M
+                                && hasNonEmptyTerrainInBounds(canonicalNodeKey);
+                    }
+
+                    @Override
+                    public int deltaXzU8(long canonicalNodeKey) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int deltaYU8(long canonicalNodeKey) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return 16;
+                    }
+
+                    @Override
+                    public int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return 0;
+                    }
+
+                    @Override
+                    public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) {
+                        return null;
+                    }
+                };
+
+        // Prime scanner so scanCandidates runs appendRecentlySplitCoarseRootsWithinR1 ->
+        // pendingCoarseSplitInR1 = true.
+        List<RootHorizonGridScanner.RootCandidate> cands = new ArrayList<>();
+        List<Long> missingR1 = new ArrayList<>();
+        boolean[] pending = {false};
+        scanner.scanCandidates(
+                4,
+                ResidencyTier.SUPER,
+                16,
+                cam,
+                radii,
+                mask,
+                ds,
+                false,
+                cache,
+                new PrimitiveLongHashSet(4),
+                new PrimitiveLongHashSet(4),
+                cands,
+                missingR1,
+                pending);
+        scanner.finishRootAdmissionPass(true);
+        // Second scan hits stationary skip -> calls appendRecentlySplitCoarseRootsWithinR1!
+        cands.clear();
+        missingR1.clear();
+        scanner.scanCandidates(
+                4,
+                ResidencyTier.SUPER,
+                16,
+                cam,
+                radii,
+                mask,
+                ds,
+                false,
+                cache,
+                new PrimitiveLongHashSet(4),
+                new PrimitiveLongHashSet(4),
+                cands,
+                missingR1,
+                pending);
+        if (!missingR1.contains(missingPageCanon)) {
+            missingR1.add(missingPageCanon);
+        }
+
+        boolean settled = false;
+        for (long f = 2L; f <= 16L; f++) {
+            boolean[] fbPending = {false};
+            scanner.admitBoundedFallbackLod1RootsPaced(
+                    missingR1,
+                    4,
+                    f,
+                    cam,
+                    radii,
+                    mask,
+                    ds,
+                    false,
+                    cache,
+                    64,
+                    new ArrayList<>(),
+                    new ArrayList<>(),
+                    new PrimitiveLongHashSet(4),
+                    new PrimitiveLongHashSet(4),
+                    new PrimitiveLongHashSet(4),
+                    fbPending,
+                    1L);
+            if (!fbPending[0]) {
+                settled = true;
+                break;
+            }
+        }
+        assertTrue(
+                settled,
+                "Truncated fallback scan with pendingCoarseSplitInR1=true must advance"
+                        + " fallbackResumeColIndex and settle within <= 16 frames instead of"
+                        + " livelocking at startColIdx=0");
     }
 
     private static VclodV5Codec.PageNodeEntry rekeyedParentEntry(

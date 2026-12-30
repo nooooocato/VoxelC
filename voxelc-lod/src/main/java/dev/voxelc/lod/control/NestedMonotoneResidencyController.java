@@ -700,6 +700,7 @@ public final class NestedMonotoneResidencyController {
         if (committedHandoffRetires != null && !committedHandoffRetires.isEmpty()) {
             rollbackRetires.addAll(committedHandoffRetires);
         }
+        rollbackUnhides.removeAll(rollbackRetires);
         if (!rollbackUnhides.isEmpty() || !rollbackRetires.isEmpty()) {
             long[] unhideArr = toLongArray(rollbackUnhides);
             long[] retireArr = toLongArray(rollbackRetires);

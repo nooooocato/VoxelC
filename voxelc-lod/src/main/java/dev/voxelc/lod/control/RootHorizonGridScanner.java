@@ -1328,8 +1328,8 @@ public final class RootHorizonGridScanner {
     }
 
     /**
-     * Paced entry point gating {@link #admitBoundedFallbackLod1Roots} by chunk/4m/4-frame cadence
-     * and 250 us cap.
+     * Paced entry point gating {@link #admitBoundedFallbackLod1RootsInternal} by chunk/4m/4-frame
+     * cadence and 250 us cap.
      */
     int admitBoundedFallbackLod1RootsPaced(
             List<Long> missingRootBlocksForL1Fallback,
@@ -1549,53 +1549,6 @@ public final class RootHorizonGridScanner {
         }
         fallbackResumeColIndex = truncated[0] ? nextResumeIdx[0] : 0;
         return outRemaining;
-    }
-
-    /**
-     * Admits radial distance-sorted fallback {@code L1_2M} roots for un-rolled RAM-only inner
-     * chunks.
-     */
-    static int admitBoundedFallbackLod1Roots(
-            List<Long> missingRootBlocksForL1Fallback,
-            int rootShift,
-            long frameIndex,
-            LodDesiredField.CameraFieldInput camera,
-            LodDesiredField.BaselineRingRadii radii,
-            ColumnEmptyMaskView mask,
-            PyramidDataSource dataSource,
-            PyramidResidencyCache cache,
-            int remaining,
-            List<UploadTicket> uploads,
-            List<CutSetMaskSolver.PlannedUpload> plannedUploads,
-            PrimitiveLongHashSet uploadedKeySet,
-            PrimitiveLongHashSet hideSet,
-            PrimitiveLongHashSet retireSet,
-            boolean[] pendingWork) {
-        return admitBoundedFallbackLod1RootsInternal(
-                missingRootBlocksForL1Fallback,
-                rootShift,
-                frameIndex,
-                camera,
-                radii,
-                mask,
-                dataSource,
-                cache,
-                remaining,
-                uploads,
-                plannedUploads,
-                null,
-                uploadedKeySet,
-                hideSet,
-                null,
-                retireSet,
-                pendingWork,
-                0,
-                0L,
-                false,
-                null,
-                null,
-                null,
-                null);
     }
 
     private static int admitBoundedFallbackLod1RootsInternal(

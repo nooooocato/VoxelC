@@ -82,6 +82,7 @@ public final class VclodCodec {
         public static final byte ROLE_SIDE = 1;
         public static final byte ROLE_FLUID = 2;
         public static final byte ROLE_OVERLAY = 3;
+        public static final byte ROLE_BOTTOM = 4;
         public static final MaterialKey SENTINEL = new MaterialKey("", ROLE_TOP);
 
         public MaterialKey {

@@ -24,8 +24,10 @@ import org.junit.jupiter.api.io.TempDir;
  *   <li>Geometry epoch bump to {@code 14} and hard-drop eviction of legacy Epoch-13 pages;
  *   <li>Decode-time hard-drop of multi-entry pages when any voxel quad resolves to sentinel {@code
  *       liveMat == 0} across resource-pack switches;
- *   <li>Prompt flushing of warm unproven dirty quadrants ({@code !persistedLod1ColMaskKnown})
- *       without deadlocking {@code LOD 2..4} coarsening for {@code 180 s}.
+ *   <li>Warm unproven dirty quadrants ({@code !persistedLod1ColMaskKnown}) resolving
+ *       already-persisted columns via read-only probe with zero warm write amplification while
+ *       flushing genuinely unpersisted columns promptly without deadlocking {@code LOD 2..4}
+ *       coarsening for {@code 180 s}.
  * </ul>
  */
 final class Epoch14SentinelDecodeAndDeadlockContractTest {
@@ -423,6 +425,9 @@ final class Epoch14SentinelDecodeAndDeadlockContractTest {
                             + " threshold");
         }
 
+        // Subcase A: Already-persisted column (0, 0) in an unproven warm quadrant must resolve
+        // persistedLod1ColMaskKnown via read-only probe, releasing hasDirtyLod1Page promptly with
+        // zero warm SSD write amplification.
         try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
             cache.updateCameraBounds(48, 48, 12);
             long now = System.nanoTime();
@@ -438,17 +443,23 @@ final class Epoch14SentinelDecodeAndDeadlockContractTest {
                             + " hasDirtyLod1Page == true");
 
             cache.scheduleDueFlushesAsync(now + 10_000_000_000L);
-            long flushDeadline = System.nanoTime() + 5_000_000_000L;
-            while (cache.hasDirtyRegionInPage(0, 0) && System.nanoTime() < flushDeadline) {
+            long probeDeadline = System.nanoTime() + 5_000_000_000L;
+            while (cache.hasDirtyLod1Page(0, 0) && System.nanoTime() < probeDeadline) {
                 Thread.sleep(10L);
             }
             assertFalse(
-                    cache.hasDirtyRegionInPage(0, 0),
-                    "Warm unproven dirty quadrant must flush promptly within 10s rather than"
-                            + " deferring for 180s");
-            assertFalse(
                     cache.hasDirtyLod1Page(0, 0),
-                    "Flushed warm quadrant must release the coarsen-blocking dirty fence");
+                    "Read-only probe on unproven warm quadrant must release the coarsen-blocking"
+                            + " dirty fence promptly without 180s deadlock");
+            assertEquals(
+                    0L,
+                    cache.totalBytesWritten(),
+                    "Already-persisted passive rewrite on a >= 24 KiB warm page must stay"
+                            + " write-deferred with zero disk bytes written");
+            assertTrue(
+                    cache.hasDirtyRegionInPage(0, 0),
+                    "Warm passive rewrite of already-persisted column (0, 0) must remain"
+                            + " write-deferred in RAM");
 
             cache.putColumnAtomic(
                     0,
@@ -463,9 +474,65 @@ final class Epoch14SentinelDecodeAndDeadlockContractTest {
                     "Second passive rewrite of column (0, 0) must mark page (0, 0) dirty");
             assertFalse(
                     cache.hasDirtyLod1Page(0, 0),
-                    "After RMW flush publishes persistedLod1ColMaskKnown, passive rewrite of"
+                    "After read-only probe publishes persistedLod1ColMaskKnown, passive rewrite of"
                             + " already-persisted column (0, 0) must keep hasDirtyLod1Page =="
                             + " false");
+            assertEquals(
+                    0L,
+                    cache.totalBytesWritten(),
+                    "Second passive rewrite of already-persisted column (0, 0) must keep zero warm"
+                            + " write amplification");
+        }
+
+        // Subcase B: Genuinely new unpersisted column (6, 1) outside RD + 2 in an unproven warm
+        // quadrant must trigger auto-probe, detect the unpersisted column, and flush promptly.
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
+            cache.updateCameraBounds(48, 48, 12);
+            long now = System.nanoTime();
+            cache.putColumnAtomic(
+                    6, 1, 0, 8, List.of(variedLod1Entry(6, 4, 1, 903, 40)), now, false);
+
+            assertTrue(
+                    cache.hasDirtyRegionInPage(0, 0),
+                    "Passive write of unpersisted column (6, 1) must mark page (0, 0) dirty");
+            assertTrue(
+                    cache.hasDirtyLod1Page(0, 0),
+                    "Unproven warm dirty quadrant with unpersisted column (6, 1) must report"
+                            + " hasDirtyLod1Page == true");
+
+            cache.scheduleDueFlushesAsync(now + 10_000_000_000L);
+            long flushDeadline = System.nanoTime() + 5_000_000_000L;
+            while ((cache.hasDirtyRegionInPage(0, 0)
+                            || cache.hasDirtyLod1Page(0, 0)
+                            || cache.totalBytesWritten() == 0L)
+                    && System.nanoTime() < flushDeadline) {
+                Thread.sleep(10L);
+            }
+            assertFalse(
+                    cache.hasDirtyRegionInPage(0, 0),
+                    "Unpersisted column (6, 1) in unproven warm quadrant must flush promptly"
+                            + " within 10s rather than deferring for 180s");
+            assertFalse(
+                    cache.hasDirtyLod1Page(0, 0),
+                    "Flushed unpersisted column (6, 1) must release the coarsen-blocking dirty"
+                            + " fence");
+            assertTrue(
+                    cache.totalBytesWritten() > 0L,
+                    "Flushing genuinely unpersisted column (6, 1) must write bytes to disk");
+        }
+
+        try (VclodRegionDiskCache verify = new VclodRegionDiskCache(tempDir)) {
+            verify.requestAsyncLod1RegionLoad(0, 0);
+            long loadDeadline = System.nanoTime() + 5_000_000_000L;
+            while (!verify.isLod1RegionLoadedInRam(0, 0) && System.nanoTime() < loadDeadline) {
+                Thread.sleep(5L);
+            }
+            assertTrue(
+                    verify.isLod1RegionLoadedInRam(0, 0),
+                    "Reopened Quadrant (0, 0) must load LOD 1 data from disk");
+            assertTrue(
+                    verify.hasLoadedColumnLod1Data(6, 1),
+                    "Flushed unpersisted column (6, 1) must be persisted and loaded on reopen");
         }
     }
 }

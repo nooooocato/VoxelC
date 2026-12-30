@@ -560,6 +560,7 @@ public final class PyramidPageRecord {
                 persistedQuadrantMask &= ~bit;
             }
             quadrants[quadrantIndex].hasPreExistingDiskData = false;
+            refreshCoarsenBlockingDirtyLocked();
         }
     }
 

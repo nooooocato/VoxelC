@@ -735,14 +735,16 @@ public final class NestedMonotoneResidencyController {
         }
         if ((outcome == HorizonArenaPort.ApplyResult.OUTCOME_EMPTY_GEOMETRY
                         || outcome == HorizonArenaPort.ApplyResult.OUTCOME_EMPTY_SHED)
-                && !pu.ticket().derivedChild()
-                && cache.isDerivedChild(pu.ticket().tieredNodeKey())) {
-            List<Long> out =
-                    obsoleteDerivedCowRetires != null
-                            ? obsoleteDerivedCowRetires
-                            : new ArrayList<>(2);
-            out.add(pu.ticket().tieredNodeKey());
-            return out;
+                && !pu.ticket().derivedChild()) {
+            PyramidResidencyCache.NodeEntry existing = cache.entry(pu.ticket().tieredNodeKey());
+            if (existing != null && existing.derivedChild && existing.childCount == 0) {
+                List<Long> out =
+                        obsoleteDerivedCowRetires != null
+                                ? obsoleteDerivedCowRetires
+                                : new ArrayList<>(2);
+                out.add(pu.ticket().tieredNodeKey());
+                return out;
+            }
         }
         if (outcome == HorizonArenaPort.ApplyResult.OUTCOME_FAILED_CAPACITY) {
             cowOutcomeFlags[0] |= OUTCOME_FLAG_FAILED_CAPACITY | OUTCOME_FLAG_RETRY_NEEDED;
@@ -761,7 +763,8 @@ public final class NestedMonotoneResidencyController {
         }
         for (int i = 0, n = obsoleteDerivedCowRetires.size(); i < n; i++) {
             long tk = obsoleteDerivedCowRetires.get(i);
-            if (cache.isResident(tk)) {
+            PyramidResidencyCache.NodeEntry e = cache.entry(tk);
+            if (e != null && e.childCount == 0) {
                 cache.retireNode(tk, retireReadyFrame);
                 rollbackRetires.add(tk);
             }

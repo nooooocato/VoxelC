@@ -294,7 +294,8 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
                         upSet,
                         hideSet,
                         unhideSet,
-                        retireSet));
+                        retireSet,
+                        null));
         uploader.recordStagedUploaded(k1);
 
         // Next frame: L0 covered both keys -> empty groupPlanned!
@@ -306,7 +307,7 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
                 StagedAtomicColumnUploader.StageDecision.COMMIT_NOW,
                 uploader.planOrStageColumn(
                         false, colKey, 2L, 16, List.of(), outU, outP, outSC, upSet, hideSet,
-                        unhideSet, retireSet));
+                        unhideSet, retireSet, null));
         assertTrue(retireSet.contains(k1), "Orphaned staged key must be retired");
         assertFalse(
                 uploader.hasActiveStage(),
@@ -335,7 +336,8 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
                         upSet,
                         hideSet,
                         unhideSet,
-                        retireSet));
+                        retireSet,
+                        null));
         vanished.recordStagedUploaded(k1);
         PyramidResidencyCache emptyCache = new PyramidResidencyCache();
         LodDesiredField.CameraFieldInput cam = cameraAt(8.0, 90.0, 8.0, 4, 48, 2);
@@ -704,7 +706,8 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
                 new PrimitiveLongHashSet(4),
                 new PrimitiveLongHashSet(4),
                 new PrimitiveLongHashSet(4),
-                new PrimitiveLongHashSet(4));
+                new PrimitiveLongHashSet(4),
+                cache);
         pacingEmpty.stagedUploader.recordStagedUploaded(stagedKey);
         PrimitiveLongHashSet retireEmpty = new PrimitiveLongHashSet(4);
         CutSetColumnAtomicityPlanner.admitNewInHorizonRootsAtomic(
@@ -756,7 +759,8 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
                 new PrimitiveLongHashSet(4),
                 new PrimitiveLongHashSet(4),
                 new PrimitiveLongHashSet(4),
-                new PrimitiveLongHashSet(4));
+                new PrimitiveLongHashSet(4),
+                cache);
         pacingSwitch.stagedUploader.recordStagedUploaded(stagedKey);
         long rootCanon = PackedNodeKey.pack(2, 0, 5, 0);
         long rootTiered = PackedNodeKey.withTier(rootCanon, ResidencyTier.SUPER);
@@ -2023,7 +2027,8 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
                         upSet,
                         hideSet,
                         unhideSet,
-                        retireSet));
+                        retireSet,
+                        null));
         uploader.recordStagedEmpty(l2A);
 
         // Batch 2 (resume): mid-staging L0 arrives inside L2_A, promoting L2_A to DORMANT_HIDDEN
@@ -2075,7 +2080,8 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
                         upSet,
                         hideSet,
                         unhideSet,
-                        retireSet));
+                        retireSet,
+                        null));
         assertTrue(
                 upSet.contains(l2A),
                 "DORMANT_HIDDEN parent previously in stagedEmptyKeys must be re-emitted on resume");
@@ -2101,7 +2107,8 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
                         upSet,
                         hideSet,
                         unhideSet,
-                        retireSet));
+                        retireSet,
+                        null));
         assertTrue(
                 upSet.contains(l2A),
                 "DORMANT_HIDDEN parent previously in stagedEmptyKeys must be emitted on"
@@ -2565,6 +2572,325 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
                 "Obsolete DERIVED slice returning OUTCOME_EMPTY_GEOMETRY on COW native upgrade"
                         + " must be retired from GPU arena");
         assertNoMixedActiveMacroColumns(cache);
+    }
+
+    @Test
+    void multiBatchStagedNativeL2RefinementPreservesNativeFlagAcrossBatches() {
+        StagedAtomicColumnUploader uploader = new StagedAtomicColumnUploader();
+        long l2Ny1 =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(2, 0, 4, 16), ResidencyTier.SUPER);
+        long l2Ny0 =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(2, 0, 0, 16), ResidencyTier.SUPER);
+        long l3Parent =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(3, 0, 0, 16), ResidencyTier.SUPER);
+        long colKey = StagedAtomicColumnUploader.horizontalGroupColumnKey(l2Ny1);
+
+        List<CutSetMaskSolver.PlannedUpload> groupPlanned =
+                List.of(
+                        new CutSetMaskSolver.PlannedUpload(
+                                ticket(l2Ny1, 2, 2),
+                                l3Parent,
+                                PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                                false,
+                                false,
+                                false),
+                        new CutSetMaskSolver.PlannedUpload(
+                                ticket(l2Ny0, 2, 2),
+                                l3Parent,
+                                PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                                false,
+                                false,
+                                false));
+
+        List<UploadTicket> batch1Uploads = new ArrayList<>();
+        List<CutSetMaskSolver.PlannedUpload> batch1Planned = new ArrayList<>();
+        StagedAtomicColumnUploader.StageDecision d1 =
+                uploader.planOrStageColumn(
+                        false,
+                        colKey,
+                        1L,
+                        1,
+                        groupPlanned,
+                        batch1Uploads,
+                        batch1Planned,
+                        new ArrayList<>(),
+                        new PrimitiveLongHashSet(8),
+                        new PrimitiveLongHashSet(8),
+                        new PrimitiveLongHashSet(8),
+                        new PrimitiveLongHashSet(8),
+                        null);
+        assertEquals(StagedAtomicColumnUploader.StageDecision.STAGED_BATCH_EMITTED, d1);
+        assertEquals(1, batch1Uploads.size());
+        uploader.recordStagedUploaded(l2Ny1, false, 2);
+
+        List<UploadTicket> batch2Uploads = new ArrayList<>();
+        List<CutSetMaskSolver.PlannedUpload> batch2Planned = new ArrayList<>();
+        StagedAtomicColumnUploader.StageDecision d2 =
+                uploader.planOrStageColumn(
+                        false,
+                        colKey,
+                        2L,
+                        1,
+                        groupPlanned,
+                        batch2Uploads,
+                        batch2Planned,
+                        new ArrayList<>(),
+                        new PrimitiveLongHashSet(8),
+                        new PrimitiveLongHashSet(8),
+                        new PrimitiveLongHashSet(8),
+                        new PrimitiveLongHashSet(8),
+                        null);
+        assertEquals(StagedAtomicColumnUploader.StageDecision.STAGED_BATCH_EMITTED, d2);
+        assertEquals(1, batch2Uploads.size());
+        assertFalse(
+                batch2Uploads.get(0).derivedChild(),
+                "Batch 2 native L2 sibling must NOT be rewritten into derivedChild=true when Batch"
+                        + " 1 staged native L2 at the same lodLevel=2");
+        assertEquals(2, batch2Uploads.get(0).lodLevel());
+    }
+
+    @Test
+    void planOrStageColumnAbortOnDerivedRegressionNeverRetiresLiveResidentSlot() {
+        StagedAtomicColumnUploader uploader = new StagedAtomicColumnUploader();
+        PyramidResidencyCache cache = new PyramidResidencyCache();
+        long l2Parent =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(2, 0, 0, 12), ResidencyTier.SUPER);
+        long l1Sy0 = PackedNodeKey.withTier(PackedNodeKey.packLod0(0, 0, 12), ResidencyTier.L1_2M);
+        long l1Sy1 = PackedNodeKey.withTier(PackedNodeKey.packLod0(0, 1, 12), ResidencyTier.L1_2M);
+        long colKey = StagedAtomicColumnUploader.horizontalGroupColumnKey(l1Sy0);
+
+        CutSetMaskSolver.PlannedUpload nativeSy0 =
+                new CutSetMaskSolver.PlannedUpload(
+                        ticket(l1Sy0, 1, 0),
+                        l2Parent,
+                        PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                        false,
+                        false,
+                        false);
+        CutSetMaskSolver.PlannedUpload nativeSy1 =
+                new CutSetMaskSolver.PlannedUpload(
+                        ticket(l1Sy1, 1, 0),
+                        l2Parent,
+                        PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                        false,
+                        false,
+                        false);
+        assertEquals(
+                StagedAtomicColumnUploader.StageDecision.STAGED_BATCH_EMITTED,
+                uploader.planOrStageColumn(
+                        false,
+                        colKey,
+                        1L,
+                        1,
+                        List.of(nativeSy0, nativeSy1),
+                        new ArrayList<>(),
+                        new ArrayList<>(),
+                        new ArrayList<>(),
+                        new PrimitiveLongHashSet(8),
+                        new PrimitiveLongHashSet(8),
+                        new PrimitiveLongHashSet(8),
+                        new PrimitiveLongHashSet(8),
+                        cache));
+        uploader.recordStagedUploaded(l1Sy0, false, 1);
+
+        // Simulate l1Sy0 becoming live resident in cache before Batch 2 triggers derived abort.
+        cache.registerResident(
+                ticket(l1Sy0, 1, 0),
+                PyramidResidencyCache.NO_PARENT,
+                PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                false,
+                false);
+
+        CutSetMaskSolver.PlannedUpload derivedSy1 =
+                new CutSetMaskSolver.PlannedUpload(
+                        new UploadTicket(l1Sy1, 2, 0, false, true, false, 8, 0, 2L),
+                        l2Parent,
+                        PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                        false,
+                        false,
+                        false);
+        PrimitiveLongHashSet retireSet = new PrimitiveLongHashSet(8);
+        assertEquals(
+                StagedAtomicColumnUploader.StageDecision.SKIP_BUSY,
+                uploader.planOrStageColumn(
+                        false,
+                        colKey,
+                        2L,
+                        1,
+                        List.of(nativeSy0, derivedSy1),
+                        new ArrayList<>(),
+                        new ArrayList<>(),
+                        new ArrayList<>(),
+                        new PrimitiveLongHashSet(8),
+                        new PrimitiveLongHashSet(8),
+                        new PrimitiveLongHashSet(8),
+                        retireSet,
+                        cache));
+        assertFalse(
+                retireSet.contains(l1Sy0),
+                "Aborting staged column on NATIVE->DERIVED regression must NEVER retire an"
+                        + " already-resident live node in cache");
+    }
+
+    @Test
+    void derivedIntermediateSuperNodeWithLiveChildrenIsNeverRetiredByUpgradeOrEmptyCow() {
+        long l2Derived =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(2, 0, 0, 12), ResidencyTier.SUPER);
+        long l1Child =
+                PackedNodeKey.withTier(PackedNodeKey.packLod0(0, 0, 12), ResidencyTier.L1_2M);
+
+        // Subcase A: CutSetCowReplacementPlanner must never retire a DORMANT_HIDDEN derived
+        // super-node that still owns live children (childCount > 0).
+        PyramidResidencyCache cacheA = new PyramidResidencyCache();
+        cacheA.registerResident(
+                new UploadTicket(l2Derived, 3, 2, false, true, false, 8, 0, 1L),
+                PyramidResidencyCache.NO_PARENT,
+                PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                false,
+                false);
+        cacheA.registerResident(
+                ticket(l1Child, 1, 0),
+                l2Derived,
+                PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                false,
+                false);
+        PyramidDataSource emptyL2Ds =
+                new PyramidDataSource() {
+                    @Override
+                    public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
+                        return false;
+                    }
+
+                    @Override
+                    public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+                        return false;
+                    }
+
+                    @Override
+                    public int deltaXzU8(long canonicalNodeKey) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int deltaYU8(long canonicalNodeKey) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return 0;
+                    }
+
+                    @Override
+                    public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) {
+                        return null;
+                    }
+                };
+        PrimitiveLongHashSet retireA = new PrimitiveLongHashSet(8);
+        CutSetCowReplacementPlanner.upgradeDerivedNodesToNative(
+                2L,
+                cacheA,
+                emptyL2Ds,
+                64,
+                retireA,
+                new PrimitiveLongHashSet(8),
+                new PrimitiveLongHashSet(8),
+                new ArrayList<>(),
+                new ArrayList<>(),
+                new ArrayList<>(),
+                new boolean[] {false});
+        assertFalse(
+                retireA.contains(l2Derived),
+                "DORMANT_HIDDEN derived super-node with childCount > 0 must NEVER be retired by"
+                        + " upgradeDerivedNodesToNative");
+
+        // Subcase B: NestedMonotoneResidencyController must never retire a DORMANT_HIDDEN derived
+        // super-node with live children when COW native upgrade returns OUTCOME_EMPTY_SHED.
+        HorizonArenaPort emptyShedArena =
+                new HorizonArenaPort() {
+                    @Override
+                    public ApplyResult applyDelta(CutSetDelta delta) {
+                        byte[] outcomes = new byte[delta.uploads().size()];
+                        for (int i = 0; i < delta.uploads().size(); i++) {
+                            outcomes[i] =
+                                    delta.uploads().get(i).replacesExistingSlot()
+                                            ? ApplyResult.OUTCOME_EMPTY_SHED
+                                            : ApplyResult.OUTCOME_UPLOADED;
+                        }
+                        return new ApplyResult(
+                                0,
+                                delta.hideKeys().length,
+                                delta.unhideKeys().length,
+                                delta.retireKeys().length,
+                                0,
+                                outcomes,
+                                outcomes.length);
+                    }
+
+                    @Override
+                    public ArenaPressureSnapshot snapshotPressure(long frameIndex) {
+                        return new ArenaPressureSnapshot(
+                                frameIndex,
+                                0,
+                                100_000,
+                                0,
+                                100_000,
+                                10,
+                                4_096,
+                                0,
+                                100_000,
+                                0,
+                                100_000,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0.2);
+                    }
+
+                    @Override
+                    public int drainQuarantine(long completedFrameIndex) {
+                        return 0;
+                    }
+
+                    @Override
+                    public void resetForEpoch(long newWorldEpoch) {}
+                };
+        NestedMonotoneResidencyController ctrlB =
+                new NestedMonotoneResidencyController(emptyShedArena);
+        ctrlB.cache()
+                .registerResident(
+                        new UploadTicket(l2Derived, 3, 2, false, true, false, 8, 0, 1L),
+                        PyramidResidencyCache.NO_PARENT,
+                        PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                        false,
+                        false);
+        ctrlB.cache()
+                .registerResident(
+                        ticket(l1Child, 1, 0),
+                        l2Derived,
+                        PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                        false,
+                        false);
+        ColumnEmptyMaskTable mask = new ColumnEmptyMaskTable();
+        LodDesiredField.CameraFieldInput cam =
+                new LodDesiredField.CameraFieldInput(
+                        8.0, 96.0, 192.0, 0.0, 0.0, 1.0, 70.0f, 70.0f, 720, 3.0f, 2, 24, false,
+                        1.0f, 12.0f, 2, 0, 3, false);
+        ctrlB.stepFrame(2L, cam, mask, fullColumnDataSource());
+        assertTrue(
+                ctrlB.cache().isResident(l2Derived),
+                "DORMANT_HIDDEN derived super-node with childCount > 0 must NOT be retired on"
+                        + " OUTCOME_EMPTY_SHED COW replace");
+        assertEquals(
+                0,
+                ctrlB.cache().auditInvariants(mask, fullColumnDataSource()).orphanedChildCount(),
+                "Live child under DORMANT_HIDDEN derived super-node must never be orphaned");
     }
 
     private static VclodV5Codec.PageNodeEntry rekeyedParentEntry(

@@ -179,7 +179,8 @@ final class CutSetCowReplacementPlanner {
                 } else if (dataSource.isDataLoadPending(sib.canonicalKey, sib.tier)) {
                     pendingWork[0] = true;
                     columnBlocked = true;
-                } else if (!dataSource.hasNonEmptyTerrainInBounds(sib.canonicalKey)) {
+                } else if (!dataSource.hasNonEmptyTerrainInBounds(sib.canonicalKey)
+                        && sib.childCount == 0) {
                     colRetires.add(sib);
                 } else {
                     columnBlocked = true;

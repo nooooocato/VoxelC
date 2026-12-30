@@ -470,7 +470,8 @@ final class CutSetFallbackHandoffPlanner {
                             uploadedKeySet,
                             hideSet,
                             unhideSet,
-                            retireSet);
+                            retireSet,
+                            cache);
             if (dec == StagedAtomicColumnUploader.StageDecision.STAGED_BATCH_EMITTED) {
                 if (outStagedBatch != null) {
                     outStagedBatch[0] = true;

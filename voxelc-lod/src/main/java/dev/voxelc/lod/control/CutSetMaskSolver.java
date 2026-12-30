@@ -1593,7 +1593,8 @@ public final class CutSetMaskSolver {
                                 uploadedKeySet,
                                 hideSet,
                                 unhideSet,
-                                retireSet);
+                                retireSet,
+                                cache);
                 if (dec == StagedAtomicColumnUploader.StageDecision.STAGED_BATCH_EMITTED) {
                     pacing.stagedUploader.setActiveSampleCanonicalKey(
                             group.members().get(0).node().canonicalKey);

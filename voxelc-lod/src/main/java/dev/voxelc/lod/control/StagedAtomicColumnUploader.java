@@ -317,7 +317,8 @@ final class StagedAtomicColumnUploader {
             PrimitiveLongHashSet uploadedKeySet,
             PrimitiveLongHashSet hideSet,
             PrimitiveLongHashSet unhideSet,
-            PrimitiveLongHashSet retireSet) {
+            PrimitiveLongHashSet retireSet,
+            PyramidResidencyCache cache) {
         if (active
                 && (rootBootstrap != forRootBootstrap || activeColumnGroupKey != columnGroupKey)) {
             return StageDecision.SKIP_BUSY;
@@ -368,7 +369,7 @@ final class StagedAtomicColumnUploader {
                     if (prevLod >= 0L
                             && prevLod != pu.ticket().lodLevel()
                             && pu.ticket().derivedChild()) {
-                        abortAndRetireAll(retireSet, null);
+                        abortAndRetireAll(retireSet, cache);
                         return StageDecision.SKIP_BUSY;
                     }
                 }
@@ -633,7 +634,7 @@ final class StagedAtomicColumnUploader {
             long prevLod =
                     stagedColLod.getOrDefault(
                             horizontalGroupColumnKey(pu.ticket().tieredNodeKey()), -1L);
-            if (prevLod > 1L) {
+            if (prevLod > pu.ticket().lodLevel()) {
                 return withDerivedLod(pu, (int) prevLod);
             }
         }

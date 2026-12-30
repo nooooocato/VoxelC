@@ -307,6 +307,8 @@ final class StagedAtomicColumnUploader {
             long frameIndex,
             int maxUploadsThisFrame,
             List<CutSetMaskSolver.PlannedUpload> groupPlanned,
+            List<CutSetMaskSolver.PlannedReparent> groupReparents,
+            ColumnLodAtomicityGuard.LocalExclusions localExclusions,
             List<UploadTicket> outUploads,
             List<CutSetMaskSolver.PlannedUpload> outPlanned,
             List<CutSetMaskSolver.PlannedUpload> outStagedCommitUploads,
@@ -376,6 +378,23 @@ final class StagedAtomicColumnUploader {
                     }
                 }
             }
+            if (ColumnLodAtomicityGuard.hasReconciledStagedColumnLodConflict(
+                    groupPlanned,
+                    groupReparents,
+                    outPlanned,
+                    outStagedCommitUploads,
+                    localExclusions,
+                    stagedResidentKeys,
+                    stagedEmptyKeys,
+                    stagedDerivedLodByKey,
+                    stagedColLod,
+                    cache,
+                    hideSet,
+                    unhideSet,
+                    retireSet)) {
+                abortAndRetireAll(retireSet, cache);
+                return StageDecision.SKIP_BUSY;
+            }
         }
         int remainingUnstaged = 0;
         for (int i = 0; i < total; i++) {
@@ -422,15 +441,8 @@ final class StagedAtomicColumnUploader {
             return StageDecision.STAGED_BATCH_EMITTED;
         }
 
-        // Ready for atomic flip: verify reconciled effective ACTIVE LODs across all chunk columns
-        // before mutating outUploads/outStagedCommitUploads/unhideSet/retireSet.
-        if (resumingThisColumn
-                && hasReconciledActiveColumnLodConflict(groupPlanned, stagedColLod)) {
-            abortAndRetireAll(retireSet, cache);
-            return StageDecision.SKIP_BUSY;
-        }
-        // Emit remaining unstaged tickets, unhide previously staged ACTIVE slots, and retire any
-        // previously staged keys dropped by mid-staging L0 arrival.
+        // Ready for atomic flip: emit remaining unstaged tickets, unhide previously staged ACTIVE
+        // slots, and retire any previously staged keys dropped by mid-staging L0 arrival.
         if (resumingThisColumn && !stagedResidentKeys.isEmpty()) {
             currentPlanKeysScratch.clearAndTrim(256);
             for (int i = 0; i < total; i++) {
@@ -641,37 +653,7 @@ final class StagedAtomicColumnUploader {
         return false;
     }
 
-    private boolean hasReconciledActiveColumnLodConflict(
-            List<CutSetMaskSolver.PlannedUpload> groupPlanned, PrimitiveLongLongMap stagedColLod) {
-        PrimitiveLongLongMap lodByCol = new PrimitiveLongLongMap(32);
-        for (int i = 0, n = groupPlanned.size(); i < n; i++) {
-            CutSetMaskSolver.PlannedUpload pu = groupPlanned.get(i);
-            if (pu.initialState() != PyramidResidencyCache.NodeResidencyState.ACTIVE) {
-                continue;
-            }
-            long key = pu.ticket().tieredNodeKey();
-            if (stagedEmptyKeys.contains(key)) {
-                continue;
-            }
-            int effLod;
-            if (stagedResidentKeys.contains(key)) {
-                long sdl = stagedDerivedLodByKey.getOrDefault(key, -1L);
-                effLod =
-                        sdl >= 0L
-                                ? (int) sdl
-                                : (pu.ticket().nodeShift() == 0 ? 1 : pu.ticket().nodeShift());
-            } else {
-                effLod = alignFreshUploadToStagedColumnLod(pu, stagedColLod).ticket().lodLevel();
-            }
-            if (recordColumnLodConflict(
-                    lodByCol, PackedNodeKey.stripTier(key), pu.ticket().nodeShift(), effLod)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static CutSetMaskSolver.PlannedUpload alignFreshUploadToStagedColumnLod(
+    static CutSetMaskSolver.PlannedUpload alignFreshUploadToStagedColumnLod(
             CutSetMaskSolver.PlannedUpload pu, PrimitiveLongLongMap stagedColLod) {
         if (stagedColLod != null
                 && pu.initialState() == PyramidResidencyCache.NodeResidencyState.ACTIVE
@@ -684,73 +666,6 @@ final class StagedAtomicColumnUploader {
             }
         }
         return pu;
-    }
-
-    /**
-     * Returns {@code true} iff committing {@code planned} + {@code reparents} would leave any
-     * horizontal chunk column with mixed {@code ACTIVE} macro LOD levels (e.g., async IO load
-     * completing mid-loop between vertical {@code sy} slices or reparented native fallback {@code
-     * L1} colliding with a {@code DERIVED} sibling).
-     */
-    static boolean hasMixedActiveColumnLod(
-            List<CutSetMaskSolver.PlannedUpload> planned,
-            List<CutSetMaskSolver.PlannedReparent> reparents,
-            PyramidResidencyCache cache) {
-        if ((planned == null || planned.isEmpty()) && (reparents == null || reparents.isEmpty())) {
-            return false;
-        }
-        PrimitiveLongLongMap lodByCol = new PrimitiveLongLongMap(32);
-        if (planned != null) {
-            for (int i = 0, n = planned.size(); i < n; i++) {
-                CutSetMaskSolver.PlannedUpload pu = planned.get(i);
-                if (pu.initialState() != PyramidResidencyCache.NodeResidencyState.ACTIVE) {
-                    continue;
-                }
-                UploadTicket t = pu.ticket();
-                if (recordColumnLodConflict(
-                        lodByCol,
-                        PackedNodeKey.stripTier(t.tieredNodeKey()),
-                        t.nodeShift(),
-                        t.lodLevel())) {
-                    return true;
-                }
-            }
-        }
-        if (reparents != null && cache != null) {
-            for (int i = 0, n = reparents.size(); i < n; i++) {
-                PyramidResidencyCache.NodeEntry e = cache.entry(reparents.get(i).childTieredKey());
-                if (e != null
-                        && e.state == PyramidResidencyCache.NodeResidencyState.ACTIVE
-                        && recordColumnLodConflict(
-                                lodByCol, e.canonicalKey, e.nodeShift, e.lodLevel)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    private static boolean recordColumnLodConflict(
-            PrimitiveLongLongMap lodByCol, long canonicalKey, int nodeShift, int lodLevel) {
-        if (lodLevel <= 0) {
-            return false;
-        }
-        int span = 1 << Math.clamp(nodeShift, 0, 4);
-        int x0 = PackedNodeKey.originSectionX(canonicalKey);
-        int z0 = PackedNodeKey.originSectionZ(canonicalKey);
-        for (int dz = 0; dz < span; dz++) {
-            for (int dx = 0; dx < span; dx++) {
-                long ck = PackedNodeKey.columnKey(0, x0 + dx, z0 + dz);
-                long prev = lodByCol.getOrDefault(ck, -1L);
-                if (prev >= 0L && prev != lodLevel) {
-                    return true;
-                }
-                if (prev < 0L) {
-                    lodByCol.put(ck, lodLevel);
-                }
-            }
-        }
-        return false;
     }
 
     private static CutSetMaskSolver.PlannedUpload withResolvedLod(

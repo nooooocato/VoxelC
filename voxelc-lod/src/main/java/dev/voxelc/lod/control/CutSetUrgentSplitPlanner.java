@@ -180,8 +180,17 @@ final class CutSetUrgentSplitPlanner {
 
             if (!allOk
                     || colUploads.size() > remaining
-                    || StagedAtomicColumnUploader.hasMixedActiveColumnLod(
-                            colPlanned, colReparents, cache)) {
+                    || ColumnLodAtomicityGuard.hasExternalColumnLodConflict(
+                            colPlanned,
+                            colReparents,
+                            plannedUploads,
+                            null,
+                            new ColumnLodAtomicityGuard.LocalExclusions(
+                                    colHides, null, colSlices, colHiddenRetires, colHandoffRetires),
+                            cache,
+                            hideSet,
+                            unhideSet,
+                            retireSet)) {
                 for (int s = 0, sn = overlappingSlices.size(); s < sn; s++) {
                     PyramidResidencyCache.NodeEntry ov = overlappingSlices.get(s);
                     if (ov.state == PyramidResidencyCache.NodeResidencyState.ACTIVE
@@ -671,23 +680,21 @@ final class CutSetUrgentSplitPlanner {
                 }
 
                 if (colComplete
-                        && childShift == 0
-                        && hasConflictingActiveL1InColumn(
-                                sx,
-                                sz,
-                                camera.minSecY(),
-                                camera.maxSecY(),
+                        && ColumnLodAtomicityGuard.hasExternalColumnLodConflict(
                                 colPlanned,
+                                colReparents,
                                 plannedUploads,
+                                null,
+                                new ColumnLodAtomicityGuard.LocalExclusions(
+                                        colHides,
+                                        null,
+                                        null,
+                                        colFallbackRetires,
+                                        colHandoffRetires),
                                 cache,
                                 hideSet,
                                 unhideSet,
                                 retireSet)) {
-                    colComplete = false;
-                }
-                if (colComplete
-                        && StagedAtomicColumnUploader.hasMixedActiveColumnLod(
-                                colPlanned, colReparents, cache)) {
                     colComplete = false;
                 }
                 if (!colComplete) {
@@ -890,110 +897,6 @@ final class CutSetUrgentSplitPlanner {
             }
         }
         return hasActiveDerivedL1InColumn(sx, sz, minSecY, maxSecY, cache, hideSet, retireSet);
-    }
-
-    private static boolean hasConflictingActiveL1InColumn(
-            int sx,
-            int sz,
-            int minSecY,
-            int maxSecY,
-            List<CutSetMaskSolver.PlannedUpload> colPlanned,
-            List<CutSetMaskSolver.PlannedUpload> sameFramePlannedUploads,
-            PyramidResidencyCache cache,
-            PrimitiveLongHashSet hideSet,
-            PrimitiveLongHashSet unhideSet,
-            PrimitiveLongHashSet retireSet) {
-        int plannedLod = -1;
-        for (int i = 0, n = colPlanned.size(); i < n; i++) {
-            CutSetMaskSolver.PlannedUpload pu = colPlanned.get(i);
-            if (pu.initialState() == PyramidResidencyCache.NodeResidencyState.ACTIVE) {
-                int lod = pu.ticket().lodLevel();
-                if (plannedLod >= 0 && plannedLod != lod) {
-                    return true;
-                }
-                plannedLod = lod;
-            }
-        }
-        if (plannedLod < 0) {
-            return false;
-        }
-        if (sameFramePlannedUploads != null) {
-            for (int i = 0, n = sameFramePlannedUploads.size(); i < n; i++) {
-                CutSetMaskSolver.PlannedUpload pu = sameFramePlannedUploads.get(i);
-                if (pu.preUploadOnly()
-                        || pu.initialState() != PyramidResidencyCache.NodeResidencyState.ACTIVE) {
-                    continue;
-                }
-                UploadTicket t = pu.ticket();
-                if (t.lodLevel() <= 0
-                        || t.lodLevel() == plannedLod
-                        || (retireSet != null
-                                && CutSetMaskSolver.containsKey(retireSet, t.tieredNodeKey()))
-                        || (hideSet != null
-                                && CutSetMaskSolver.containsKey(hideSet, t.tieredNodeKey()))) {
-                    continue;
-                }
-                long canon = PackedNodeKey.stripTier(t.tieredNodeKey());
-                int span = 1 << Math.clamp(t.nodeShift(), 0, 4);
-                int x0 = PackedNodeKey.originSectionX(canon);
-                int z0 = PackedNodeKey.originSectionZ(canon);
-                if (sx >= x0 && sx < x0 + span && sz >= z0 && sz < z0 + span) {
-                    return true;
-                }
-            }
-        }
-        for (int sy = minSecY; sy <= maxSecY; sy++) {
-            long canonical = PackedNodeKey.packLod0(sx, sy, sz);
-            if (isConflictingActiveOrUnhidingTier(
-                            PackedNodeKey.withTier(canonical, ResidencyTier.L1_2M),
-                            plannedLod,
-                            cache,
-                            hideSet,
-                            unhideSet,
-                            retireSet)
-                    || isConflictingActiveOrUnhidingTier(
-                            PackedNodeKey.withTier(canonical, ResidencyTier.L1_1M),
-                            plannedLod,
-                            cache,
-                            hideSet,
-                            unhideSet,
-                            retireSet)) {
-                return true;
-            }
-        }
-        int minL2Ny = Math.floorDiv(minSecY, 4);
-        int maxL2Ny = Math.floorDiv(maxSecY, 4);
-        int l2Nx = Math.floorDiv(sx, 4);
-        int l2Nz = Math.floorDiv(sz, 4);
-        for (int ny = minL2Ny; ny <= maxL2Ny; ny++) {
-            long l2Tk =
-                    PackedNodeKey.withTier(
-                            PackedNodeKey.pack(2, l2Nx, l2Nz, ny), ResidencyTier.SUPER);
-            if (isConflictingActiveOrUnhidingTier(
-                    l2Tk, plannedLod, cache, hideSet, unhideSet, retireSet)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean isConflictingActiveOrUnhidingTier(
-            long tieredKey,
-            int plannedLod,
-            PyramidResidencyCache cache,
-            PrimitiveLongHashSet hideSet,
-            PrimitiveLongHashSet unhideSet,
-            PrimitiveLongHashSet retireSet) {
-        if ((retireSet != null && CutSetMaskSolver.containsKey(retireSet, tieredKey))
-                || (hideSet != null && CutSetMaskSolver.containsKey(hideSet, tieredKey))) {
-            return false;
-        }
-        PyramidResidencyCache.NodeEntry e = cache.entry(tieredKey);
-        if (e == null || e.lodLevel == plannedLod) {
-            return false;
-        }
-        return e.state == PyramidResidencyCache.NodeResidencyState.ACTIVE
-                || (unhideSet != null && CutSetMaskSolver.containsKey(unhideSet, tieredKey));
     }
 
     private static boolean hasActiveDerivedL1InColumn(

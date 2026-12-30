@@ -445,7 +445,19 @@ final class CutSetFallbackHandoffPlanner {
             slicePhysRem -= sliceUploads.size();
         }
 
-        if (StagedAtomicColumnUploader.hasMixedActiveColumnLod(colPlanned, colReparents, cache)) {
+        ColumnLodAtomicityGuard.LocalExclusions localExcl =
+                new ColumnLodAtomicityGuard.LocalExclusions(
+                        null, colPlannedHides, null, colHiddenRetires, colHandoffRetires);
+        if (ColumnLodAtomicityGuard.hasExternalColumnLodConflict(
+                colPlanned,
+                colReparents,
+                plannedUploads,
+                stagedCommitUploads,
+                localExcl,
+                cache,
+                hideSet,
+                unhideSet,
+                retireSet)) {
             return 0;
         }
         long rootColKey =
@@ -464,6 +476,8 @@ final class CutSetFallbackHandoffPlanner {
                             frameIndex,
                             warmFrameRoom,
                             colPlanned,
+                            colReparents,
+                            localExcl,
                             uploads,
                             plannedUploads,
                             stagedCommitUploads,

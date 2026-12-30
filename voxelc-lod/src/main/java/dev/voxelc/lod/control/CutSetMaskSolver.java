@@ -1100,7 +1100,7 @@ public final class CutSetMaskSolver {
                         stats);
 
         if (rootScanner != null && remaining > 0 && rootScanner.hasPendingRemovedColumns(mask)) {
-            if (pacing != null && pacing.stagedUploader.isRootStageActive()) {
+            if (pacing != null && pacing.stagedUploader.hasActiveStage()) {
                 rootPending[0] = true;
             } else {
                 remaining =
@@ -1298,13 +1298,17 @@ public final class CutSetMaskSolver {
             refinePending[0] = true;
             counters[4] = 1;
         }
+        boolean budgetDeferred = pacing != null && pacing.wasRefineBudgetDeferredThisSweep();
         boolean sliceRemaining = pacing != null && pacing.hasRefineRemainingInCycle();
-        if (refinePending[0] || (sliceRemaining && !pacing.isFastFlightActive())) {
+        if (refinePending[0]
+                || budgetDeferred
+                || (sliceRemaining && !pacing.isFastFlightActive())) {
             pendingWork[0] = true;
         }
         if (pacing != null) {
             boolean retryNextFrame =
                     immediateBacklog
+                            || budgetDeferred
                             || counters[4] != 0
                             || sliceRemaining
                             || uploads.size() > beforeRefineUploads
@@ -1521,14 +1525,27 @@ public final class CutSetMaskSolver {
         if (groupUploads.isEmpty() && groupHides.isEmpty() && groupReparents.isEmpty()) {
             return;
         }
-        if (!group.fine1mUpgrade()
-                && StagedAtomicColumnUploader.hasMixedActiveColumnLod(
-                        groupPlanned, groupReparents, cache)) {
-            pendingWork[0] = true;
-            return;
-        }
         if (emptySliceHides != null) {
             groupHides.addAll(emptySliceHides);
+        }
+        ColumnLodAtomicityGuard.LocalExclusions localExcl =
+                group.fine1mUpgrade()
+                        ? null
+                        : new ColumnLodAtomicityGuard.LocalExclusions(
+                                null, groupHides, null, groupFallbackRetires, groupHandoffRetires);
+        if (!group.fine1mUpgrade()
+                && ColumnLodAtomicityGuard.hasExternalColumnLodConflict(
+                        groupPlanned,
+                        groupReparents,
+                        plannedUploads,
+                        stagedCommitUploads,
+                        localExcl,
+                        cache,
+                        hideSet,
+                        unhideSet,
+                        retireSet)) {
+            pendingWork[0] = true;
+            return;
         }
         boolean allowFirstStructuralAtomic =
                 !group.fine1mUpgrade()
@@ -1591,6 +1608,8 @@ public final class CutSetMaskSolver {
                                 frameIndex,
                                 frameRoom,
                                 groupPlanned,
+                                groupReparents,
+                                localExcl,
                                 uploads,
                                 plannedUploads,
                                 stagedCommitUploads,

@@ -640,6 +640,10 @@ public final class CutSetSolverPacingState {
         recordSoftBudgetDeferral();
     }
 
+    boolean wasRefineBudgetDeferredThisSweep() {
+        return refineBudgetDeferredThisSweep;
+    }
+
     boolean shouldSkipOutOfHorizonEvict() {
         return cruiseSolverPhase == CruiseSolverPhase.L0_MASK_RECONCILE_ONLY;
     }

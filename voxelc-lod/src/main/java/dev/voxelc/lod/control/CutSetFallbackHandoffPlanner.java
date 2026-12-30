@@ -721,6 +721,7 @@ final class CutSetFallbackHandoffPlanner {
             int colBudget,
             PrimitiveLongHashSet uploadedKeySet,
             PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
             PrimitiveLongHashSet retireSet,
             List<UploadTicket> colUploads,
             List<CutSetMaskSolver.PlannedUpload> colPlanned,
@@ -756,7 +757,8 @@ final class CutSetFallbackHandoffPlanner {
             if (sibParent == null
                     || sibParent.state != PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN
                     || retireSet.contains(sibParentTiered)
-                    || hideSet.contains(sibParentTiered)) {
+                    || hideSet.contains(sibParentTiered)
+                    || CutSetMaskSolver.containsKey(unhideSet, sibParentTiered)) {
                 return false;
             }
             CutSetMaskSolver.L0Coverage sibCov =

@@ -1273,5 +1273,464 @@ final class StagedColumnCommitAndUrgentSplitAtomicityTest {
                 uploadsB.stream().noneMatch(u -> u.tieredNodeKey() == l3Ny0),
                 "L4(ny=0) fillMissingSubCells must refuse direct coarse handoff of L3(8,0,8) when"
                         + " sibling ny=-1 cannot also hand off its ACTIVE fallback L1(12,-4,12)");
+
+        // Positive Subcase C: When sibling L4(ny=-1) IS DORMANT_HIDDEN and L3(8,-8,8) is ready,
+        // fillMissingSubCells must atomically stage BOTH L3(8,0,8) and L3(8,-8,8) and queue BOTH
+        // fbUpper and fbLower in plannedHandoffRetires in a single frame.
+        long l4NyNeg1 =
+                PackedNodeKey.withTier(
+                        PackedNodeKey.fromSection(4, 0, -16, 0), ResidencyTier.SUPER);
+        long l3NyNeg1Canon = PackedNodeKey.fromSection(3, 8, -8, 8);
+        long l3NyNeg1 = PackedNodeKey.withTier(l3NyNeg1Canon, ResidencyTier.SUPER);
+        cacheB.registerResident(
+                nativeTicket(l4NyNeg1, 4, 4),
+                PyramidResidencyCache.NO_PARENT,
+                PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                false,
+                false);
+        PyramidDataSource dsBothReady =
+                new PyramidDataSource() {
+                    @Override
+                    public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
+                        return canonicalNodeKey == l3Ny0Canon || canonicalNodeKey == l3NyNeg1Canon;
+                    }
+
+                    @Override
+                    public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+                        return tier == ResidencyTier.SUPER
+                                && hasNonEmptyTerrainInBounds(canonicalNodeKey);
+                    }
+
+                    @Override
+                    public boolean superNodeCoversFallbackColumn(
+                            long canonicalSuperKey, long canonicalCellKey) {
+                        return canonicalSuperKey == l3Ny0Canon
+                                || canonicalSuperKey == l3NyNeg1Canon;
+                    }
+
+                    @Override
+                    public int deltaXzU8(long canonicalNodeKey) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int deltaYU8(long canonicalNodeKey) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return 16;
+                    }
+
+                    @Override
+                    public int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return 0;
+                    }
+
+                    @Override
+                    public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) {
+                        return null;
+                    }
+                };
+        List<UploadTicket> uploadsC = new ArrayList<>();
+        List<CutSetMaskSolver.PlannedHandoffRetire> handoffsC = new ArrayList<>();
+        CutSetUrgentSplitPlanner.fillMissingSubCells(
+                cacheB.entry(l4Ny0),
+                false,
+                3L,
+                l3Cam,
+                l3Radii,
+                cacheB,
+                new ColumnEmptyMaskTable(),
+                dsBothReady,
+                64,
+                uploadsC,
+                new ArrayList<>(),
+                new ArrayList<>(),
+                handoffsC,
+                new PrimitiveLongHashSet(8),
+                new PrimitiveLongHashSet(8),
+                new PrimitiveLongHashSet(8),
+                new ArrayList<>(),
+                new PrimitiveLongHashSet(8),
+                new int[4],
+                new boolean[] {false});
+        assertTrue(
+                uploadsC.stream().anyMatch(u -> u.tieredNodeKey() == l3Ny0)
+                        && uploadsC.stream().anyMatch(u -> u.tieredNodeKey() == l3NyNeg1),
+                "Dual-ny ready fillMissingSubCells must atomically upload both L3(ny=0) and"
+                        + " L3(ny=-1)");
+        assertTrue(
+                handoffsC.stream().anyMatch(h -> h.fallbackTieredKey() == fbUpper)
+                        && handoffsC.stream().anyMatch(h -> h.fallbackTieredKey() == fbLower),
+                "Dual-ny ready fillMissingSubCells must atomically retire both fbUpper and"
+                        + " fbLower");
+    }
+
+    @Test
+    void activeRootAdmissionNeverCommitsCoarseL2AboveSiblingDormantL2ActiveL1() {
+        // [R14-B1] Subcase 1: L2(0,0,3) [sy=0..3] is DORMANT_HIDDEN with ACTIVE L1_2M(0,0,12)
+        // [lod=1]. L2(0,1,3) [sy=4..7] is a new pureSkeleton candidate.
+        // admitNewInHorizonRootsAtomic
+        // must NEVER commit ACTIVE L2(0,1,3) [lod=2] above ACTIVE L1_2M(0,0,12) [lod=1]!
+        long l2Ny0 =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(2, 0, 0, 12), ResidencyTier.SUPER);
+        long l2Ny1Canon = PackedNodeKey.fromSection(2, 0, 4, 12);
+        long l2Ny1 = PackedNodeKey.withTier(l2Ny1Canon, ResidencyTier.SUPER);
+        long l1Sy0 = PackedNodeKey.withTier(PackedNodeKey.packLod0(0, 0, 12), ResidencyTier.L1_2M);
+        PyramidResidencyCache cache = new PyramidResidencyCache();
+        cache.registerResident(
+                nativeTicket(l2Ny0, 2, 2),
+                PyramidResidencyCache.NO_PARENT,
+                PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                false,
+                false);
+        cache.registerResident(
+                nativeTicket(l1Sy0, 1, 0),
+                l2Ny0,
+                PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                false,
+                false);
+        PyramidDataSource ds =
+                new PyramidDataSource() {
+                    @Override
+                    public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
+                        return canonicalNodeKey == l2Ny1Canon;
+                    }
+
+                    @Override
+                    public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+                        return tier == ResidencyTier.SUPER && canonicalNodeKey == l2Ny1Canon;
+                    }
+
+                    @Override
+                    public int deltaXzU8(long canonicalNodeKey) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int deltaYU8(long canonicalNodeKey) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return 16;
+                    }
+
+                    @Override
+                    public int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return 0;
+                    }
+
+                    @Override
+                    public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) {
+                        return null;
+                    }
+                };
+        LodDesiredField.CameraFieldInput cam =
+                new LodDesiredField.CameraFieldInput(
+                        8.0, 96.0, 8.0, 0.0, 0.0, 1.0, 70.0f, 70.0f, 720, 3.0f, 2, 24, false, 1.0f,
+                        12.0f, 2, 0, 7, false);
+        LodDesiredField.BaselineRingRadii radii = LodDesiredField.solveBaselineRingRadii(cam);
+        RootHorizonGridScanner.RootCandidate cand =
+                new RootHorizonGridScanner.RootCandidate(
+                        l2Ny1Canon, l2Ny1, 180.0, CutSetMaskSolver.L0Coverage.NONE, false);
+        List<CutSetMaskSolver.PlannedUpload> planned = new ArrayList<>();
+        CutSetColumnAtomicityPlanner.admitNewInHorizonRootsAtomic(
+                List.of(cand),
+                2,
+                ResidencyTier.SUPER,
+                2,
+                2L,
+                cam,
+                radii,
+                new ColumnEmptyMaskTable(),
+                ds,
+                cache,
+                null,
+                0L,
+                64,
+                64,
+                new boolean[] {false},
+                new ArrayList<>(),
+                planned,
+                new ArrayList<>(),
+                new ArrayList<>(),
+                new ArrayList<>(),
+                new PrimitiveLongHashSet(8),
+                new PrimitiveLongHashSet(8),
+                new PrimitiveLongHashSet(8),
+                new ArrayList<>(),
+                new PrimitiveLongHashSet(8),
+                new int[4]);
+        assertTrue(
+                planned.stream()
+                        .noneMatch(pu ->
+                                pu.ticket().tieredNodeKey() == l2Ny1
+                                        && pu.initialState()
+                                                == PyramidResidencyCache.NodeResidencyState.ACTIVE),
+                "commitWholeColumnActiveRoot must NEVER emit ACTIVE L2(0,1,3) [lod=2] above"
+                        + " resident ACTIVE L1_2M(0,0,12) [lod=1]");
+    }
+
+    @Test
+    void activeRootAdmissionNeverRetiresUncoveredSiblingNyFallbackL1() {
+        // [R14-B1] Subcase 2a: L4(0,0,0) [sy=0..15] is a pureSkeleton root candidate while
+        // L4(0,-1,0) [sy=-16..-1] is unrolled/absent and holds a live standalone ACTIVE fallback
+        // L1_2M(0,-4,0). Admitting L4(0,0,0) must NEVER retire uncovered L1_2M(0,-4,0) or emit
+        // ACTIVE L4(0,0,0) [lod=4] above it!
+        long l4Ny0Canon = PackedNodeKey.fromSection(4, 0, 0, 0);
+        long l4Ny0 = PackedNodeKey.withTier(l4Ny0Canon, ResidencyTier.SUPER);
+        long fbLower =
+                PackedNodeKey.withTier(PackedNodeKey.packLod0(0, -4, 0), ResidencyTier.L1_2M);
+        PyramidResidencyCache cache = new PyramidResidencyCache();
+        cache.registerResident(
+                nativeTicket(fbLower, 1, 0),
+                PyramidResidencyCache.NO_PARENT,
+                PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                false,
+                false);
+        PyramidDataSource ds =
+                new PyramidDataSource() {
+                    @Override
+                    public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
+                        return canonicalNodeKey == l4Ny0Canon;
+                    }
+
+                    @Override
+                    public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+                        return tier == ResidencyTier.SUPER && canonicalNodeKey == l4Ny0Canon;
+                    }
+
+                    @Override
+                    public int deltaXzU8(long canonicalNodeKey) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int deltaYU8(long canonicalNodeKey) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return 16;
+                    }
+
+                    @Override
+                    public int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return 0;
+                    }
+
+                    @Override
+                    public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) {
+                        return null;
+                    }
+                };
+        LodDesiredField.CameraFieldInput cam =
+                new LodDesiredField.CameraFieldInput(
+                        800.0, 96.0, 8.0, -1.0, 0.0, 0.0, 70.0f, 70.0f, 720, 3.0f, 4, 96, false,
+                        1.0f, 12.0f, 4, -8, 15, false);
+        LodDesiredField.BaselineRingRadii radii = LodDesiredField.solveBaselineRingRadii(cam);
+        RootHorizonGridScanner.RootCandidate cand =
+                new RootHorizonGridScanner.RootCandidate(
+                        l4Ny0Canon, l4Ny0, 700.0, CutSetMaskSolver.L0Coverage.NONE, false);
+        List<CutSetMaskSolver.PlannedUpload> planned = new ArrayList<>();
+        List<CutSetMaskSolver.PlannedHandoffRetire> handoffRetires = new ArrayList<>();
+        PrimitiveLongHashSet retireSet = new PrimitiveLongHashSet(8);
+        CutSetColumnAtomicityPlanner.admitNewInHorizonRootsAtomic(
+                List.of(cand),
+                4,
+                ResidencyTier.SUPER,
+                4,
+                2L,
+                cam,
+                radii,
+                new ColumnEmptyMaskTable(),
+                ds,
+                cache,
+                null,
+                0L,
+                64,
+                64,
+                new boolean[] {false},
+                new ArrayList<>(),
+                planned,
+                new ArrayList<>(),
+                new ArrayList<>(),
+                handoffRetires,
+                new PrimitiveLongHashSet(8),
+                new PrimitiveLongHashSet(8),
+                new PrimitiveLongHashSet(8),
+                new ArrayList<>(),
+                retireSet,
+                new int[4]);
+        assertFalse(
+                retireSet.contains(fbLower),
+                "Admitting L4(0,0,0) must NEVER retire uncovered sibling ny=-1 fallback L1(0,-4,0)");
+        assertTrue(
+                handoffRetires.stream().noneMatch(h -> h.fallbackTieredKey() == fbLower),
+                "Admitting L4(0,0,0) must NEVER handoff-retire uncovered sibling ny=-1 fallback");
+        assertTrue(
+                planned.stream()
+                        .noneMatch(pu ->
+                                pu.ticket().tieredNodeKey() == l4Ny0
+                                        && pu.initialState()
+                                                == PyramidResidencyCache.NodeResidencyState.ACTIVE),
+                "Admitting L4(0,0,0) must NOT emit ACTIVE L4(lod=4) above unretired fallback"
+                        + " L1(0,-4,0)");
+    }
+
+    @Test
+    void coarsenNeverRetiresUncoveredSiblingNyFallbackL1OrMixesLodWithMissingNySibling() {
+        // [R14-B1] Subcase 2b: Valid unmixed column where L2(0,0,0) [sy=0..3] is DORMANT_HIDDEN
+        // with ACTIVE child L1_2M(0,0,0), while sibling L2(0,-1,0) [sy=-4..-1] is NOT resident and
+        // holds a standalone ACTIVE fallback L1_2M(0,-4,0). At far L2 coarsen distance, coarsening
+        // L2(0,0,0) must NOT retire uncovered L1_2M(0,-4,0) or unhide L2(0,0,0) while sibling ny=-1
+        // still holds an unretired fallback L1 (whereas removing fbLower lets L2(0,0,0) coarsen).
+        long l2Ny0Canon = PackedNodeKey.fromSection(2, 0, 0, 0);
+        long l2Ny0 = PackedNodeKey.withTier(l2Ny0Canon, ResidencyTier.SUPER);
+        long l1UpperCanon = PackedNodeKey.packLod0(0, 0, 0);
+        long l1Upper = PackedNodeKey.withTier(l1UpperCanon, ResidencyTier.L1_2M);
+        long fbLowerCanon = PackedNodeKey.packLod0(0, -4, 0);
+        long fbLower = PackedNodeKey.withTier(fbLowerCanon, ResidencyTier.L1_2M);
+        PyramidResidencyCache cache = new PyramidResidencyCache();
+        cache.registerResident(
+                nativeTicket(l2Ny0, 2, 2),
+                PyramidResidencyCache.NO_PARENT,
+                PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                false,
+                false);
+        cache.registerResident(
+                nativeTicket(l1Upper, 1, 0),
+                l2Ny0,
+                PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                false,
+                false);
+        cache.registerResident(
+                nativeTicket(fbLower, 1, 0),
+                PyramidResidencyCache.NO_PARENT,
+                PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                false,
+                false);
+        LodDesiredField.CameraFieldInput farCam =
+                new LodDesiredField.CameraFieldInput(
+                        480.0, 96.0, 8.0, -1.0, 0.0, 0.0, 70.0f, 70.0f, 720, 3.0f, 2, 64, false,
+                        1.0f, 12.0f, 2, -8, 7, false);
+        PyramidDataSource ds =
+                new PyramidDataSource() {
+                    @Override
+                    public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
+                        return canonicalNodeKey == l2Ny0Canon
+                                || canonicalNodeKey == l1UpperCanon
+                                || canonicalNodeKey == fbLowerCanon;
+                    }
+
+                    @Override
+                    public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+                        return (tier == ResidencyTier.SUPER && canonicalNodeKey == l2Ny0Canon)
+                                || (tier == ResidencyTier.L1_2M
+                                        && (canonicalNodeKey == l1UpperCanon
+                                                || canonicalNodeKey == fbLowerCanon));
+                    }
+
+                    @Override
+                    public int deltaXzU8(long canonicalNodeKey) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int deltaYU8(long canonicalNodeKey) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return 16;
+                    }
+
+                    @Override
+                    public int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return 0;
+                    }
+
+                    @Override
+                    public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) {
+                        return null;
+                    }
+                };
+        DualWatermarkPressureController.ControlDirective normalDir =
+                new DualWatermarkPressureController.ControlDirective(
+                        2L, false, false, false, 64, 0, true, false, 0.2, 0.2, 1.0);
+        CutSetMaskSolver.SolvePlan plan =
+                CutSetMaskSolver.solve(
+                        2L,
+                        1L,
+                        cache,
+                        farCam,
+                        new ColumnEmptyMaskTable(),
+                        ds,
+                        normalDir,
+                        64,
+                        3,
+                        List.of(),
+                        false,
+                        null,
+                        null);
+        for (long rk : plan.plannedRetires()) {
+            assertFalse(
+                    rk == fbLower,
+                    "coarsenParent(L2(0,0,0)) must NEVER retire uncovered sibling ny=-1 fallback"
+                            + " L1_2M(0,-4,0)");
+        }
+        for (long uk : plan.plannedUnhides()) {
+            assertFalse(
+                    uk == l2Ny0,
+                    "L2(0,0,0) must NOT coarsen to ACTIVE while missing sibling ny=-1 still holds"
+                            + " unretired fallback L1_2M(0,-4,0)");
+        }
+
+        // Control: without uncovered sibling fallback fbLower, the exact same farCam genuinely
+        // triggers Phase-3 coarsen of L2(0,0,0) (proving the guard above is non-vacuous).
+        PyramidResidencyCache controlCache = new PyramidResidencyCache();
+        controlCache.registerResident(
+                nativeTicket(l2Ny0, 2, 2),
+                PyramidResidencyCache.NO_PARENT,
+                PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                false,
+                false);
+        controlCache.registerResident(
+                nativeTicket(l1Upper, 1, 0),
+                l2Ny0,
+                PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                false,
+                false);
+        CutSetMaskSolver.SolvePlan controlPlan =
+                CutSetMaskSolver.solve(
+                        2L,
+                        1L,
+                        controlCache,
+                        farCam,
+                        new ColumnEmptyMaskTable(),
+                        ds,
+                        normalDir,
+                        64,
+                        3,
+                        List.of(),
+                        false,
+                        null,
+                        null);
+        boolean unhidL2 = false;
+        for (long uk : controlPlan.plannedUnhides()) {
+            if (uk == l2Ny0) {
+                unhidL2 = true;
+            }
+        }
+        assertTrue(
+                unhidL2,
+                "Control: without sibling fallback L1_2M(0,-4,0), L2(0,0,0) must coarsen to"
+                        + " ACTIVE");
     }
 }

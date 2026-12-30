@@ -702,6 +702,7 @@ final class CutSetUrgentSplitPlanner {
                                 colBudget,
                                 uploadedKeySet,
                                 hideSet,
+                                unhideSet,
                                 retireSet,
                                 colUploads,
                                 colPlanned,
@@ -954,49 +955,5 @@ final class CutSetUrgentSplitPlanner {
             }
         }
         return false;
-    }
-
-    static boolean hasFallbackRootInColumn(
-            long sampleCanonicalKey,
-            int shift,
-            LodDesiredField.CameraFieldInput camera,
-            PyramidResidencyCache cache,
-            PrimitiveLongHashSet retireSet) {
-        if (shift <= 0 || !cache.hasFallbackL1Roots()) {
-            return false;
-        }
-        int ext = 1 << shift;
-        int nx = PackedNodeKey.nx(sampleCanonicalKey);
-        int nz = PackedNodeKey.nz(sampleCanonicalKey);
-        int minNy = Math.floorDiv(camera.minSecY(), ext);
-        int maxNy = Math.floorDiv(camera.maxSecY(), ext);
-        for (int ny = minNy; ny <= maxNy; ny++) {
-            if (CutSetTreeQueries.hasNonRetiredFallbackRootInBounds(
-                    PackedNodeKey.pack(shift, nx, nz, ny), cache, retireSet)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    static void collectFallbackRootsInColumn(
-            long sampleCanonicalKey,
-            int shift,
-            LodDesiredField.CameraFieldInput camera,
-            PyramidResidencyCache cache,
-            PrimitiveLongHashSet retireSet,
-            PrimitiveLongList out) {
-        if (shift <= 0 || !cache.hasFallbackL1Roots()) {
-            return;
-        }
-        int ext = 1 << shift;
-        int nx = PackedNodeKey.nx(sampleCanonicalKey);
-        int nz = PackedNodeKey.nz(sampleCanonicalKey);
-        int minNy = Math.floorDiv(camera.minSecY(), ext);
-        int maxNy = Math.floorDiv(camera.maxSecY(), ext);
-        for (int ny = minNy; ny <= maxNy; ny++) {
-            CutSetTreeQueries.collectNonRetiredFallbackRootsInBounds(
-                    PackedNodeKey.pack(shift, nx, nz, ny), cache, retireSet, out);
-        }
     }
 }

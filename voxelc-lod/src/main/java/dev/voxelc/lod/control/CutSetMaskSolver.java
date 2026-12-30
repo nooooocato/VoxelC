@@ -747,7 +747,6 @@ public final class CutSetMaskSolver {
                     int freed =
                             coarsenParent(
                                     parent,
-                                    camera,
                                     cache,
                                     descScratch,
                                     retireSet,
@@ -854,7 +853,6 @@ public final class CutSetMaskSolver {
                 int freed =
                         coarsenParent(
                                 cand.parent(),
-                                camera,
                                 cache,
                                 descScratch,
                                 retireSet,
@@ -959,7 +957,6 @@ public final class CutSetMaskSolver {
                                         new PrimitiveLongList())
                         && coarsenParent(
                                         parent,
-                                        camera,
                                         cache,
                                         new PrimitiveLongList(),
                                         retireSet,
@@ -2030,7 +2027,6 @@ public final class CutSetMaskSolver {
 
     private static int coarsenParent(
             PyramidResidencyCache.NodeEntry parent,
-            LodDesiredField.CameraFieldInput camera,
             PyramidResidencyCache cache,
             PrimitiveLongList desc,
             PrimitiveLongHashSet retireSet,
@@ -2040,8 +2036,8 @@ public final class CutSetMaskSolver {
         desc.clear();
         CutSetTreeQueries.collectNonRetiredDescendants(parent.tieredKey, cache, retireSet, desc);
         if (parent.nodeShift > 0) {
-            CutSetUrgentSplitPlanner.collectFallbackRootsInColumn(
-                    parent.canonicalKey, parent.nodeShift, camera, cache, retireSet, desc);
+            CutSetTreeQueries.collectNonRetiredFallbackRootsInBounds(
+                    parent.canonicalKey, cache, retireSet, desc);
         }
         if (desc.isEmpty()) {
             if (!parent.hiddenEmptyRefined || parent.childCount != 0) {

@@ -190,14 +190,6 @@ final class CutSetColumnAtomicityPlanner {
             int colSize = colCands.size();
             boolean pureSkeleton = true;
             boolean canAllDirectCoarse = true;
-            boolean colHasAnyFallback =
-                    rootShift >= 2
-                            && CutSetUrgentSplitPlanner.hasFallbackRootInColumn(
-                                    colCands.get(0).canonicalKey(),
-                                    rootShift,
-                                    camera,
-                                    cache,
-                                    retireSet);
             int noneCount = 0;
             for (int i = 0; i < colSize; i++) {
                 RootHorizonGridScanner.RootCandidate c = colCands.get(i);
@@ -221,11 +213,6 @@ final class CutSetColumnAtomicityPlanner {
             }
 
             if (pureSkeleton || canAllDirectCoarse) {
-                if (stagedUploader != null && stagedUploader.isActiveRootStage(colKey)) {
-                    stagedUploader.abortAndRetireAll(retireSet, cache);
-                    rootPending[0] = true;
-                    continue;
-                }
                 boolean allowFirstWholeColumn = admittedCols == 0 && remaining > 0;
                 if (colSize > remPhysical
                         || colSize > warmFrameRoom
@@ -233,28 +220,35 @@ final class CutSetColumnAtomicityPlanner {
                     rootPending[0] = true;
                     continue;
                 }
-                commitWholeColumnActiveRoot(
-                        colCands,
-                        rootShift,
-                        rootTier,
-                        rootLod,
-                        frameIndex,
-                        camera,
-                        colHasAnyFallback,
-                        dataSource,
-                        cache,
-                        uploads,
-                        plannedUploads,
-                        plannedHandoffRetires,
-                        uploadedKeySet,
-                        hideSet,
-                        unhideSet,
-                        plannedHides,
-                        retireSet);
-                remaining = Math.max(0, remaining - colSize);
-                remPhysical = Math.max(0, remPhysical - colSize);
-                admittedCols++;
-                continue;
+                int committed =
+                        tryCommitWholeColumnActiveRoot(
+                                colCands,
+                                colKey,
+                                rootShift,
+                                rootTier,
+                                rootLod,
+                                frameIndex,
+                                stagedUploader,
+                                dataSource,
+                                cache,
+                                uploads,
+                                plannedUploads,
+                                stagedCommitUploads,
+                                plannedHandoffRetires,
+                                uploadedKeySet,
+                                hideSet,
+                                unhideSet,
+                                plannedHides,
+                                retireSet,
+                                rootPending);
+                if (committed != 0) {
+                    if (committed > 0) {
+                        remaining = Math.max(0, remaining - colSize);
+                        remPhysical = Math.max(0, remPhysical - colSize);
+                        admittedCols++;
+                    }
+                    continue;
+                }
             }
 
             boolean allowFirstNone = admittedCols == 0 && remaining > 0 && noneCount <= remPhysical;
@@ -303,36 +297,39 @@ final class CutSetColumnAtomicityPlanner {
                 remPhysical = Math.max(0, remPhysical - used);
                 admittedCols++;
             } else if (anyMissingIntermediateSuper[0]
-                    && canWholeColumnFallbackDirectCoarse(colCands, cache, dataSource, retireSet)
+                    && ColumnLodAtomicityGuard.canWholeColumnFallbackDirectCoarse(
+                            colCands, cache, dataSource, retireSet)
                     && colSize <= remPhysical
                     && colSize <= warmFrameRoom
                     && (colSize <= remaining || (admittedCols == 0 && remaining > 0))) {
-                if (stagedUploader != null && stagedUploader.isActiveRootStage(colKey)) {
-                    stagedUploader.abortAndRetireAll(retireSet, cache);
+                int committed =
+                        tryCommitWholeColumnActiveRoot(
+                                colCands,
+                                colKey,
+                                rootShift,
+                                rootTier,
+                                rootLod,
+                                frameIndex,
+                                stagedUploader,
+                                dataSource,
+                                cache,
+                                uploads,
+                                plannedUploads,
+                                stagedCommitUploads,
+                                plannedHandoffRetires,
+                                uploadedKeySet,
+                                hideSet,
+                                unhideSet,
+                                plannedHides,
+                                retireSet,
+                                rootPending);
+                if (committed > 0) {
+                    remaining = Math.max(0, remaining - colSize);
+                    remPhysical = Math.max(0, remPhysical - colSize);
+                    admittedCols++;
+                } else {
                     rootPending[0] = true;
-                    continue;
                 }
-                commitWholeColumnActiveRoot(
-                        colCands,
-                        rootShift,
-                        rootTier,
-                        rootLod,
-                        frameIndex,
-                        camera,
-                        colHasAnyFallback,
-                        dataSource,
-                        cache,
-                        uploads,
-                        plannedUploads,
-                        plannedHandoffRetires,
-                        uploadedKeySet,
-                        hideSet,
-                        unhideSet,
-                        plannedHides,
-                        retireSet);
-                remaining = Math.max(0, remaining - colSize);
-                remPhysical = Math.max(0, remPhysical - colSize);
-                admittedCols++;
             } else {
                 rootPending[0] = true;
             }
@@ -340,43 +337,50 @@ final class CutSetColumnAtomicityPlanner {
         return remaining;
     }
 
-    private static boolean canWholeColumnFallbackDirectCoarse(
+    /**
+     * Returns {@code >0} if committed, {@code -1} if aborted active root stage, {@code 0} on
+     * conflict.
+     */
+    private static int tryCommitWholeColumnActiveRoot(
             List<RootHorizonGridScanner.RootCandidate> colCands,
-            PyramidResidencyCache cache,
-            PyramidDataSource dataSource,
-            PrimitiveLongHashSet retireSet) {
-        for (int i = 0, n = colCands.size(); i < n; i++) {
-            RootHorizonGridScanner.RootCandidate c = colCands.get(i);
-            if (c.cov() != CutSetMaskSolver.L0Coverage.NONE) {
-                return false;
-            }
-            if (c.handoffFallbackL1()
-                    && !CutSetFallbackHandoffPlanner.superNodeCoversFallbackRootsInSubBounds(
-                            c.canonicalKey(), c.canonicalKey(), cache, dataSource, retireSet)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static void commitWholeColumnActiveRoot(
-            List<RootHorizonGridScanner.RootCandidate> colCands,
+            long colKey,
             int rootShift,
             ResidencyTier rootTier,
             int rootLod,
             long frameIndex,
-            LodDesiredField.CameraFieldInput camera,
-            boolean retireOtherNyFallbacks,
+            StagedAtomicColumnUploader stagedUploader,
             PyramidDataSource dataSource,
             PyramidResidencyCache cache,
             List<UploadTicket> uploads,
             List<CutSetMaskSolver.PlannedUpload> plannedUploads,
+            List<CutSetMaskSolver.PlannedUpload> stagedCommitUploads,
             List<CutSetMaskSolver.PlannedHandoffRetire> plannedHandoffRetires,
             PrimitiveLongHashSet uploadedKeySet,
             PrimitiveLongHashSet hideSet,
             PrimitiveLongHashSet unhideSet,
             List<CutSetMaskSolver.PlannedHide> plannedHides,
-            PrimitiveLongHashSet retireSet) {
+            PrimitiveLongHashSet retireSet,
+            boolean[] rootPending) {
+        if (!ColumnLodAtomicityGuard.canCommitWholeColumnActiveRootWithoutConflict(
+                colCands,
+                rootShift,
+                rootTier,
+                rootLod,
+                frameIndex,
+                dataSource,
+                cache,
+                plannedUploads,
+                stagedCommitUploads,
+                hideSet,
+                unhideSet,
+                retireSet)) {
+            return 0;
+        }
+        if (stagedUploader != null && stagedUploader.isActiveRootStage(colKey)) {
+            stagedUploader.abortAndRetireAll(retireSet, cache);
+            rootPending[0] = true;
+            return -1;
+        }
         for (int i = 0, n = colCands.size(); i < n; i++) {
             RootHorizonGridScanner.RootCandidate cand = colCands.get(i);
             UploadTicket ticket =
@@ -414,24 +418,7 @@ final class CutSetColumnAtomicityPlanner {
                                 false));
             }
         }
-        if (retireOtherNyFallbacks && !colCands.isEmpty() && rootShift >= 2) {
-            PrimitiveLongList colFallbacks = new PrimitiveLongList();
-            CutSetUrgentSplitPlanner.collectFallbackRootsInColumn(
-                    colCands.get(0).canonicalKey(),
-                    rootShift,
-                    camera,
-                    cache,
-                    retireSet,
-                    colFallbacks);
-            CutSetFallbackHandoffPlanner.stageConditionalHandoffRetires(
-                    colFallbacks,
-                    colCands.get(0).tieredKey(),
-                    plannedHandoffRetires,
-                    retireSet,
-                    hideSet,
-                    unhideSet,
-                    plannedHides);
-        }
+        return colCands.size();
     }
 
     private static boolean hasQuarantinedRootSibling(
@@ -706,21 +693,28 @@ final class CutSetColumnAtomicityPlanner {
             if (ny == skipNy) {
                 continue;
             }
-            long sibTiered =
-                    PackedNodeKey.withTier(
-                            PackedNodeKey.pack(shift, nx, nz, ny), ResidencyTier.SUPER);
+            long sibCanon = PackedNodeKey.pack(shift, nx, nz, ny);
+            long sibTiered = PackedNodeKey.withTier(sibCanon, ResidencyTier.SUPER);
             if (CutSetMaskSolver.containsKey(retireSet, sibTiered)
                     || CutSetMaskSolver.containsKey(unhideSet, sibTiered)) {
                 continue;
             }
             PyramidResidencyCache.NodeEntry sib = cache.entry(sibTiered);
+            boolean sibCoarsening =
+                    allowedMembers != null && containsCoarsenMember(allowedMembers, sibTiered);
+            if ((sib == null || sib.state != PyramidResidencyCache.NodeResidencyState.ACTIVE)
+                    && !sibCoarsening
+                    && CutSetTreeQueries.hasNonRetiredFallbackRootInBounds(
+                            sibCanon, cache, retireSet)) {
+                return true;
+            }
             if (sib == null
                     || sib.state != PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN
                     || (!sib.hiddenEmptyRefined
                             && !CutSetMaskSolver.hasNonRetiredChild(sib, retireSet))) {
                 continue;
             }
-            if (allowedMembers == null || !containsCoarsenMember(allowedMembers, sibTiered)) {
+            if (!sibCoarsening) {
                 return true;
             }
         }

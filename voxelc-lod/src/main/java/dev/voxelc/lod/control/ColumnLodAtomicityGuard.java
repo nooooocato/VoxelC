@@ -1,6 +1,8 @@
 package dev.voxelc.lod.control;
 
 import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.ResidencyTier;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -30,6 +32,100 @@ final class ColumnLodAtomicityGuard {
     }
 
     private ColumnLodAtomicityGuard() {}
+
+    /**
+     * Returns {@code true} iff admitting {@code colCands} as {@code ACTIVE} whole-column roots
+     * (retiring only each candidate's own covered fallback {@code L1_2M} roots) causes zero
+     * horizontal column-LOD conflicts with {@code cache}, {@code unhideSet}, or same-frame uploads.
+     */
+    static boolean canCommitWholeColumnActiveRootWithoutConflict(
+            List<RootHorizonGridScanner.RootCandidate> colCands,
+            int rootShift,
+            ResidencyTier rootTier,
+            int rootLod,
+            long frameIndex,
+            PyramidDataSource dataSource,
+            PyramidResidencyCache cache,
+            List<CutSetMaskSolver.PlannedUpload> sameFramePlannedUploads,
+            List<CutSetMaskSolver.PlannedUpload> sameFrameStagedCommits,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
+            PrimitiveLongHashSet retireSet) {
+        if (colCands == null || colCands.isEmpty()) {
+            return true;
+        }
+        List<CutSetMaskSolver.PlannedUpload> candPlanned = new ArrayList<>(colCands.size());
+        List<CutSetMaskSolver.PlannedHandoffRetire> candHandoffs = null;
+        PrimitiveLongList fbs = null;
+        for (int i = 0, n = colCands.size(); i < n; i++) {
+            RootHorizonGridScanner.RootCandidate cand = colCands.get(i);
+            UploadTicket ticket =
+                    CutSetMaskSolver.buildNativeTicket(
+                            cand.canonicalKey(),
+                            rootTier,
+                            rootLod,
+                            rootShift,
+                            false,
+                            frameIndex,
+                            dataSource);
+            candPlanned.add(
+                    new CutSetMaskSolver.PlannedUpload(
+                            ticket,
+                            PyramidResidencyCache.NO_PARENT,
+                            PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                            false,
+                            false,
+                            false));
+            if (cand.handoffFallbackL1() && cache != null) {
+                if (fbs == null) {
+                    fbs = new PrimitiveLongList();
+                    candHandoffs = new ArrayList<>();
+                } else {
+                    fbs.clear();
+                }
+                CutSetTreeQueries.collectNonRetiredFallbackRootsInBounds(
+                        cand.canonicalKey(), cache, retireSet, fbs);
+                for (int j = 0, fn = fbs.size(); j < fn; j++) {
+                    candHandoffs.add(
+                            new CutSetMaskSolver.PlannedHandoffRetire(
+                                    fbs.get(j), cand.tieredKey()));
+                }
+            }
+        }
+        LocalExclusions excl =
+                candHandoffs == null
+                        ? LocalExclusions.EMPTY
+                        : new LocalExclusions(null, null, null, null, candHandoffs);
+        return !hasExternalColumnLodConflict(
+                candPlanned,
+                List.of(),
+                sameFramePlannedUploads,
+                sameFrameStagedCommits,
+                excl,
+                cache,
+                hideSet,
+                unhideSet,
+                retireSet);
+    }
+
+    static boolean canWholeColumnFallbackDirectCoarse(
+            List<RootHorizonGridScanner.RootCandidate> colCands,
+            PyramidResidencyCache cache,
+            PyramidDataSource dataSource,
+            PrimitiveLongHashSet retireSet) {
+        for (int i = 0, n = colCands.size(); i < n; i++) {
+            RootHorizonGridScanner.RootCandidate c = colCands.get(i);
+            if (c.cov() != CutSetMaskSolver.L0Coverage.NONE) {
+                return false;
+            }
+            if (c.handoffFallbackL1()
+                    && !CutSetFallbackHandoffPlanner.superNodeCoversFallbackRootsInSubBounds(
+                            c.canonicalKey(), c.canonicalKey(), cache, dataSource, retireSet)) {
+                return false;
+            }
+        }
+        return true;
+    }
 
     /**
      * Checks internal + same-frame + {@code cache}/{@code unhideSet} column-LOD conflicts across

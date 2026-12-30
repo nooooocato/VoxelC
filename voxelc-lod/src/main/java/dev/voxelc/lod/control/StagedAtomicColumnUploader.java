@@ -350,7 +350,13 @@ final class StagedAtomicColumnUploader {
                 if (stagedColLod == null) {
                     stagedColLod = new PrimitiveLongLongMap(16);
                 }
-                stagedColLod.put(horizontalGroupColumnKey(key), lod);
+                long ck = horizontalGroupColumnKey(key);
+                long existingLod = stagedColLod.getOrDefault(ck, -1L);
+                if (existingLod >= 0L && existingLod != lod) {
+                    abortAndRetireAll(retireSet, cache);
+                    return StageDecision.SKIP_BUSY;
+                }
+                stagedColLod.put(ck, lod);
             }
             if (stagedColLod != null) {
                 for (int i = 0; i < total; i++) {
@@ -416,8 +422,15 @@ final class StagedAtomicColumnUploader {
             return StageDecision.STAGED_BATCH_EMITTED;
         }
 
-        // Ready for atomic flip: emit remaining unstaged tickets, unhide previously staged ACTIVE
-        // slots, and retire any previously staged keys dropped by mid-staging L0 arrival.
+        // Ready for atomic flip: verify reconciled effective ACTIVE LODs across all chunk columns
+        // before mutating outUploads/outStagedCommitUploads/unhideSet/retireSet.
+        if (resumingThisColumn
+                && hasReconciledActiveColumnLodConflict(groupPlanned, stagedColLod)) {
+            abortAndRetireAll(retireSet, cache);
+            return StageDecision.SKIP_BUSY;
+        }
+        // Emit remaining unstaged tickets, unhide previously staged ACTIVE slots, and retire any
+        // previously staged keys dropped by mid-staging L0 arrival.
         if (resumingThisColumn && !stagedResidentKeys.isEmpty()) {
             currentPlanKeysScratch.clearAndTrim(256);
             for (int i = 0; i < total; i++) {
@@ -624,6 +637,36 @@ final class StagedAtomicColumnUploader {
                 break;
             }
             cur = parent;
+        }
+        return false;
+    }
+
+    private boolean hasReconciledActiveColumnLodConflict(
+            List<CutSetMaskSolver.PlannedUpload> groupPlanned, PrimitiveLongLongMap stagedColLod) {
+        PrimitiveLongLongMap lodByCol = new PrimitiveLongLongMap(32);
+        for (int i = 0, n = groupPlanned.size(); i < n; i++) {
+            CutSetMaskSolver.PlannedUpload pu = groupPlanned.get(i);
+            if (pu.initialState() != PyramidResidencyCache.NodeResidencyState.ACTIVE) {
+                continue;
+            }
+            long key = pu.ticket().tieredNodeKey();
+            if (stagedEmptyKeys.contains(key)) {
+                continue;
+            }
+            int effLod;
+            if (stagedResidentKeys.contains(key)) {
+                long sdl = stagedDerivedLodByKey.getOrDefault(key, -1L);
+                effLod =
+                        sdl >= 0L
+                                ? (int) sdl
+                                : (pu.ticket().nodeShift() == 0 ? 1 : pu.ticket().nodeShift());
+            } else {
+                effLod = alignFreshUploadToStagedColumnLod(pu, stagedColLod).ticket().lodLevel();
+            }
+            if (recordColumnLodConflict(
+                    lodByCol, PackedNodeKey.stripTier(key), pu.ticket().nodeShift(), effLod)) {
+                return true;
+            }
         }
         return false;
     }

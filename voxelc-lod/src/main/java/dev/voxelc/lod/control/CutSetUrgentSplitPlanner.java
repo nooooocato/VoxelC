@@ -678,6 +678,7 @@ final class CutSetUrgentSplitPlanner {
                                 camera.minSecY(),
                                 camera.maxSecY(),
                                 colPlanned,
+                                plannedUploads,
                                 cache,
                                 hideSet,
                                 unhideSet,
@@ -897,6 +898,7 @@ final class CutSetUrgentSplitPlanner {
             int minSecY,
             int maxSecY,
             List<CutSetMaskSolver.PlannedUpload> colPlanned,
+            List<CutSetMaskSolver.PlannedUpload> sameFramePlannedUploads,
             PyramidResidencyCache cache,
             PrimitiveLongHashSet hideSet,
             PrimitiveLongHashSet unhideSet,
@@ -915,6 +917,31 @@ final class CutSetUrgentSplitPlanner {
         if (plannedLod < 0) {
             return false;
         }
+        if (sameFramePlannedUploads != null) {
+            for (int i = 0, n = sameFramePlannedUploads.size(); i < n; i++) {
+                CutSetMaskSolver.PlannedUpload pu = sameFramePlannedUploads.get(i);
+                if (pu.preUploadOnly()
+                        || pu.initialState() != PyramidResidencyCache.NodeResidencyState.ACTIVE) {
+                    continue;
+                }
+                UploadTicket t = pu.ticket();
+                if (t.lodLevel() <= 0
+                        || t.lodLevel() == plannedLod
+                        || (retireSet != null
+                                && CutSetMaskSolver.containsKey(retireSet, t.tieredNodeKey()))
+                        || (hideSet != null
+                                && CutSetMaskSolver.containsKey(hideSet, t.tieredNodeKey()))) {
+                    continue;
+                }
+                long canon = PackedNodeKey.stripTier(t.tieredNodeKey());
+                int span = 1 << Math.clamp(t.nodeShift(), 0, 4);
+                int x0 = PackedNodeKey.originSectionX(canon);
+                int z0 = PackedNodeKey.originSectionZ(canon);
+                if (sx >= x0 && sx < x0 + span && sz >= z0 && sz < z0 + span) {
+                    return true;
+                }
+            }
+        }
         for (int sy = minSecY; sy <= maxSecY; sy++) {
             long canonical = PackedNodeKey.packLod0(sx, sy, sz);
             if (isConflictingActiveOrUnhidingTier(
@@ -931,6 +958,19 @@ final class CutSetUrgentSplitPlanner {
                             hideSet,
                             unhideSet,
                             retireSet)) {
+                return true;
+            }
+        }
+        int minL2Ny = Math.floorDiv(minSecY, 4);
+        int maxL2Ny = Math.floorDiv(maxSecY, 4);
+        int l2Nx = Math.floorDiv(sx, 4);
+        int l2Nz = Math.floorDiv(sz, 4);
+        for (int ny = minL2Ny; ny <= maxL2Ny; ny++) {
+            long l2Tk =
+                    PackedNodeKey.withTier(
+                            PackedNodeKey.pack(2, l2Nx, l2Nz, ny), ResidencyTier.SUPER);
+            if (isConflictingActiveOrUnhidingTier(
+                    l2Tk, plannedLod, cache, hideSet, unhideSet, retireSet)) {
                 return true;
             }
         }

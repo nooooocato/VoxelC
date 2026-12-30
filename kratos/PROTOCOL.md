@@ -31,7 +31,7 @@
 - **基础纪律**：逻辑与契约走红绿 TDD，按持久模块/领域边界组织测试（禁按临时 Milestone 编号堆大杂烩），测外部行为少打 Mock（Vulkan FFI / Mixin 胶水用真实 `L3` GPU 通道验真，不造脆 Mock）。
 - **高危独立红锁**：核心契约、安全、状态机、二进制 ABI 或高危渲染边界 Milestone 先由独立冷上下文（或前置红灯提交）产出**实跑真红灯**，单提纯测试/夹具非 merge commit `<red_sha>` 并在 `plan.md` 记 `[red_lock: <7-char-sha>]`（同会话降级标 `[DEGRADED: same-session red tests]`；**仅本活跃轨生效，不跨轨冻结**；`/swarm` 混合波与外环黑盒放飞细则见插件 `swarm-scheduler.md`）。
 - **实现期只读与争议**：实现期对锁测文件只读（内测另建文件，禁改测试配置架空锁测）；疑锁测违背 `spec.md` 走 `[TEST_DISPUTE]` 交测试员或人类裁决（禁写手私改，修订保留旧锚点并追加新 `[red_lock]`）。
-- **修 Bug 红绿铁律**：修业务 Bug（含 `Review Fixes` 与手测打回）须先写失败复现/契约测试（或 `.voxelc-repro` / `.vctrace` / `tools/scenarios/*.json` 断言）实跑见红再改码转绿，且不弱化旧断言。
+- **修 Bug 红绿铁律**：修业务 Bug（含 `Review Fixes` 与手测打回）须先写失败复现/契约测试（或 `.voxelc-repro` / `.vctrace` / `tools/scenarios/*.json` 断言）实跑见红再改码转绿（仅不影响交互可达性、操作语义、渲染契约与输出的纯排版/措辞/注释微调豁免），且不弱化旧断言。
 - **合法减法与重构**：`spec.md` 明确退役旧路径（Zero Bonsai）同步删测，或合并为等价表驱动/参数化测试导致字面断言行净减但覆盖不倒退时，附说明（commit/`git notes`）交冷验核对放行——**禁为躲 `ASSERTION_DROP` 留僵尸测试或灌水假断言**。
 
 ### 4.3 实机 GPU 验证与绿灯精修
@@ -41,16 +41,20 @@
 
 ### 4.4 提交、阶段冷验与终局停等
 - **原子提交与交接**：Milestone 代码与 `plan.md` 合一提交（摘要附正文或 `git notes`；并行写手禁碰治理文件，由合流员提交代码后主线独立提交 `plan.md`）。每 Phase 末由独立冷上下文验真（涉真 GPU 必须派有执行能力的 `self` 子代理，严禁派只读 `research`），通过后在 `plan.md` 补交接快照、持久证据锚点（`HEAD` SHA、可重跑命令/退出码与 1 行摘要）与 `[checkpoint: <7-char-sha>]`（取已验代码 commit）并单独提交 `plan.md`（**不 `--amend` 已验代码 commit**）。
-- **终局审查、零源码视觉试吃与前置手测**：中间 Phase 自动推进；Final Phase 门禁全绿后切入全轨 `<track_base>..HEAD` 冷 6 轴审查（契约与放弃清单 / Zero Bonsai / 边界与结构 / 正确并发与安全 / 品味 / 外部裁判反作弊）；涉渲染、着色器、LOD/流式或世界/资源包生命周期改动时，按 [visual-playtest.md](guides/visual-playtest.md) 加跑零源码黑盒视觉试吃（独立冷多模态 `self` 子代理真眼消化截图、仅回传三态纯文本摘要与报告路径，禁污染主会话缓存），合流停等人类签字。若签了 `L3` 放弃清单或人类要求前置手测，先过 Phase 冷验交人类手测（打回修复后须交还人类复测确认，或经其同意合并至终局签字）再进终局审查。
+- **终局审查、零源码视觉试吃与前置手测**：中间 Phase 自动推进；Final Phase 门禁全绿后切入全轨 `<track_base>..HEAD` 冷 6 轴审查（契约与放弃清单 / Zero Bonsai / 边界与结构 / 正确并发与安全 / 品味 / 外部裁判反作弊），合流停等人类签字。
+  - **视觉/交互黑盒试吃硬门禁**：涉渲染、着色器、LOD/流式或世界/资源包生命周期改动且未签试吃放弃清单时，须按 [visual-playtest.md](guides/visual-playtest.md) 实跑零源码黑盒视觉试吃（独立冷多模态 `self` 子代理真眼消化截图、仅回传三态纯文本摘要与报告路径，禁污染主会话缓存）；未跑（含 `SKIPPED`）严禁输出裸 `Pass`（判 `Blocked` 待补试吃或人类签免），已签免标 `Pass（未试吃：已签放弃清单）`。
+  - 若签了 `L3` 放弃清单或人类要求前置手测，先过 Phase 冷验交人类手测（打回修复后须交还人类复测确认，或经其同意合并至终局签字）再进终局审查。
 - **审前收尾与修复重停**：
   - 进终局停等前可先独立提交收净本轨零分叉确定性手尾（禁改契约/品味/分叉/锁测或轨外代码，轨外入 `BACKLOG` 候选），顶层人话交代、附录列明账与 SHA。
-  - 收尾与审后修复须守 §4.2 红绿 TDD（先实跑失败复现测试并留红灯摘要再改码，高危契约变动锁 `[red_lock]`）；超出原 `spec.md` 的大改建议另开短轨，属原 `spec.md` 欠账禁正常完结归档（须追加正式 Phase 或标 `Superseded` 结转）；审后累计 `> 2` 轮或达重构体量强制回流。
-  - 每次修复后须对照未结项对 `<pre_fix_HEAD>..HEAD`（多轮/触核心结构时末轮核对累计改动）补跑独立冷验、刷新摘要与 `[checkpoint]` 后**停等签字**。
+  - 收尾与审后修复须守 §4.2 红绿 TDD（先实跑失败复现测试并留红灯摘要再改码，高危契约变动锁 `[red_lock]`）；超出原 `spec.md` 的大改建议另开短轨，属原 `spec.md` 欠账禁正常完结归档（须追加正式 Phase 或标 `Superseded` 结转）；审后累计 `> 2` 轮或改动 `> 10` 文件（`verify_scope.py --review-fix` 报非阻塞 `REFLOW_REQUIRED`，或达重构体量）时提示回流正轨或另开后续轨。
+  - 每次修复冷验须按分级口径（`MODE=delta|final-cumulative`）核对累计 `<first_review_HEAD>..HEAD`（防跨提交绕过 `[CONTRACT_MUTATION]`），刷新摘要与 `[checkpoint]` 后**停等签字**。
+<!-- Provisional: 过夜/goal多轨[R]分支停泊、.work/morning-digest.md与未签字仅.work/drafts/待>=5条真实轨验真，连续5轨零触发即删 -->
+- **过夜多轨停泊（`/goal` 无人值守）**：仅睡前已签 `spec.md` 与放弃清单的 Track 可动生产码；未签字想法只在基线分支跑只读 `recon` 并将草案落入 `.work/drafts/<slug>/`（禁写 `kratos/tracks/` 或 `tracks.md`），汇入 `.work/morning-digest.md`。每条已签轨独跑 `kratos/track/<id>` 分支与 `.work/<track_id>/`（开工先核 `.work/morning-digest.md` 与 `git branch --list "kratos/track/*"` 防重跑）；若签了需前置手测的 `L3` 放弃清单，在 Final Phase 冷验 + `[checkpoint]` 后即停泊晨报；其余过冷 6 轴审后须先提交 `tracks.md` `[R]` 与 `plan.md` 再切回基线，追加状态至 `.work/morning-digest.md`（禁自动归档或覆写共享 `product.md`/`tech-stack.md`；Root 触 `350K` 亦停排下轨并落部分晨报）。依赖链仅当前轨洁净 `Pass` 且零未决分叉/`[CONTRACT_MUTATION]`/`[未定义 UB]` 才从该分支续跑下轨。
 - **宿主降级口径**：有独立子代理禁主动降级；确无子代理时终局审优先提示另开冷窗，确无法另开方可同会话代跑，并在报告顶部与 `plan.md` 均标 `[DEGRADED: same-session review]`（同会话红测的 `[DEGRADED: same-session red tests]` 同样须在终局报告顶层置顶）。
 
-### 4.5 归档与代谢（须人类审阅最新终局报告后明确放行，预授权不生效，此前禁归档或清 `.work/`）
-- **移档**：完结/废弃/替代轨移出 `tracks.md`、移入 `archive/<id>/` 并在 `archive/index.md` 补 1 行（归档前补齐 `plan.md` 终局摘要与 `[DEGRADED]` 锚点；彻底废弃跳过现状覆写仅补 `REJECTED-`；部分交付接棒标 `Superseded` 保 `[Live]` 结转欠账、不标 `REJECTED-`）。
-- **现状与资产沉淀**：产品能力或技术栈有变化时覆写 `product.md` 现状快照（**品味基线仅限人类编辑**）与 `tech-stack.md`（无变化免覆写）；沉淀结论/SOP/脚本至 `knowledge/`（每卡 `<= 80L`，支持 `anchors:`，仅 Touch-on-Use 刷新）、`guides/` 与 `scripts/`/`tools/`（跨项目通用资产提示毕业导出 Skill），清空 `.work/`。
+### 4.5 归档与代谢（须人类审阅最新终局报告后另轮放行，预授权无效，此前禁归档或清 `.work/`）
+- **移档**：完结/废弃/替代轨移出 `tracks.md`、移入 `archive/<id>/` 并在 `archive/index.md` 补 1 行（停泊在 `kratos/track/<id>` 分支的轨先合回基线并合解 `tracks.md`；归档前补齐 `plan.md` 终局摘要与 `[DEGRADED]` 锚点；彻底废弃跳过现状覆写仅补 `REJECTED-`；部分交付接棒标 `Superseded` 保 `[Live]` 结转欠账、不标 `REJECTED-`）。
+- **现状与资产沉淀**：产品能力或技术栈有变化时覆写 `product.md` 现状快照（**品味基线仅限人类编辑**）与 `tech-stack.md`（无变化免覆写）；沉淀结论/SOP/脚本至 `knowledge/`（每卡 `<= 80L`，支持 `anchors:`，仅 Touch-on-Use 刷新）、`guides/` 与 `scripts/`/`tools/`（跨项目通用资产提示毕业导出 Skill），清理 `.work/<track_id>/`（无其余停泊轨或草案时再清空 `.work/`）。
 - **`ACTIVE.md`（默认 `<= 15`，Code Eats Prose）**：已入 CI 100% 机械拦截且报错自解释的规则移出归档为 `GRADUATED-<slug>.md`，不再抄回 `AGENTS.md`/`tech-stack.md`；自然过期直接删；仅实证死胡同存 `REJECTED-<slug>.md`；超上限先压缩或拆 L1 知识卡，确需扩容经人类拍板直调额度。
 - **`BACKLOG.md`（L1 按需，1 行 1 项 Markdown 表格行，顶部标上限 `cap: 30`）**：升轨在建轨提交移出，Tiny Bypass 修完/过期直接删行留 Git 史（不计 `1–2 文件` 上限、禁留墓碑行），纯远期降级入 `product-ambitions.md`（`[Horizon]`）；由 `check-ledger.mjs` / `drift_radar.py` 机械计行，**`>= 80%` 或满额提醒人类清理、代谢或调高上限**（满额新增前先腾位或扩容）；禁并行写手直改或混入业务 Milestone 提交。
 
@@ -66,5 +70,5 @@
 
 **门禁契约**：
 - **禁擅改**：未经拍板禁删改、弱化或降级已配 `§5` 为 `N/A`/`[TBD: bootstrap]`。
-- **判 `Blocked`**：非纯文档轨 `L0`/`L1` 或未签放弃的涉实机渲染/流式/同步 `L3` 若缺失/`<cmd>`/`[TBD: bootstrap]`/裸或过期 `N/A`，判 `Blocked`（先补齐、补签 `L3` 放弃或回滚）。
+- **判 `Blocked`**：非纯文档轨 `L0`/`L1` 或未签放弃的涉实机渲染/流式/同步/视觉交互 `L3`（及未签免试吃）若缺失/`<cmd>`/`[TBD: bootstrap]`/裸或过期 `N/A`，判 `Blocked`（先补齐、补签 `L3`/试吃放弃或回滚）。
 - **入非阻断盲区**：其余缺口（不含可选 `L1.5`/`L3-perf`）不阻断 `Pass`，须显式呈报并核查 `N/A (<reason>)` 是否过期。

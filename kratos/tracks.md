@@ -1,5 +1,5 @@
 # Tracks Registry
-<!-- 仅活跃态，归档移至 L2 `archive/index.md`；状态：[ ] 待办 / [~] 进行 / [x] 完成；未开跑候选与待验证项记入 `BACKLOG.md` -->
+<!-- 仅活跃态，归档移至 L2 `archive/index.md`；状态：[ ] 待办 / [~] 进行 / [R] 待终局签字 / [x] 完成；未开跑候选与待验证项记入 `BACKLOG.md` -->
 <!-- radar_since_sha: 887120de -->
 
 ## Active / Queued

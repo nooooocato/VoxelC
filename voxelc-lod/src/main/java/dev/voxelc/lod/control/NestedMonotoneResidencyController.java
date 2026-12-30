@@ -434,7 +434,7 @@ public final class NestedMonotoneResidencyController {
         if (ph.hadL0SkippedChild()) {
             cache.setHadL0SkippedChild(ph.tieredKey(), true);
         }
-        if (ph.forRefinement() && !ph.hiddenByL0()) {
+        if (ph.forRefinement()) {
             PyramidResidencyCache.NodeEntry e = cache.entry(ph.tieredKey());
             if (e != null && e.childCount == 0) {
                 cache.setHiddenEmptyRefined(ph.tieredKey(), true);
@@ -518,9 +518,10 @@ public final class NestedMonotoneResidencyController {
                     stagedPreBatchFailed = true;
                 } else if ((outcome == HorizonArenaPort.ApplyResult.OUTCOME_EMPTY_GEOMETRY
                                 || outcome == HorizonArenaPort.ApplyResult.OUTCOME_EMPTY_SHED)
-                        && pu.initialState()
-                                == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN) {
+                        && StagedAtomicColumnUploader.isCriticalEmptyOutcome(
+                                pu, plan.plannedHandoffRetires())) {
                     stagedPreBatchFailed = true;
+                    sawRetryNeeded = true;
                 }
                 continue;
             }
@@ -541,9 +542,10 @@ public final class NestedMonotoneResidencyController {
                 sawRetryNeeded = true;
             } else if ((outcome == HorizonArenaPort.ApplyResult.OUTCOME_EMPTY_GEOMETRY
                             || outcome == HorizonArenaPort.ApplyResult.OUTCOME_EMPTY_SHED)
-                    && pu.initialState()
-                            == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN) {
+                    && StagedAtomicColumnUploader.isCriticalEmptyOutcome(
+                            pu, plan.plannedHandoffRetires())) {
                 failedGroups.add(gRoot);
+                sawRetryNeeded = true;
             }
         }
 

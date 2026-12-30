@@ -639,8 +639,10 @@ public final class CutSetMaskSolver {
                     pacedBudget,
                     uploads,
                     plannedUploads,
+                    stagedCommitUploads,
                     uploadedKeySet,
                     hideSet,
+                    unhideSet,
                     retireSet,
                     rootPending,
                     pendingWork);
@@ -1112,8 +1114,10 @@ public final class CutSetMaskSolver {
                                 remaining,
                                 uploads,
                                 plannedUploads,
+                                stagedCommitUploads,
                                 uploadedKeySet,
                                 hideSet,
+                                unhideSet,
                                 retireSet,
                                 rootPending);
             }
@@ -1482,7 +1486,7 @@ public final class CutSetMaskSolver {
                                 new PlannedHide(
                                         parent.tieredKey,
                                         true,
-                                        false,
+                                        true,
                                         parent.state
                                                 == PyramidResidencyCache.NodeResidencyState.ACTIVE,
                                         false,

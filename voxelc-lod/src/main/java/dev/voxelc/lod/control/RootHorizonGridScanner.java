@@ -1170,8 +1170,10 @@ public final class RootHorizonGridScanner {
             int remaining,
             List<UploadTicket> uploads,
             List<CutSetMaskSolver.PlannedUpload> plannedUploads,
+            List<CutSetMaskSolver.PlannedUpload> stagedCommitUploads,
             PrimitiveLongHashSet uploadedKeySet,
             PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
             PrimitiveLongHashSet retireSet,
             boolean[] pendingWork) {
         if (remaining <= 0 || !hasPendingRemovedColumns(mask)) {
@@ -1201,8 +1203,10 @@ public final class RootHorizonGridScanner {
                         remaining,
                         uploads,
                         plannedUploads,
+                        stagedCommitUploads,
                         uploadedKeySet,
                         hideSet,
+                        unhideSet,
                         retireSet,
                         pendingWork,
                         0,
@@ -1239,8 +1243,10 @@ public final class RootHorizonGridScanner {
             int remaining,
             List<UploadTicket> uploads,
             List<CutSetMaskSolver.PlannedUpload> plannedUploads,
+            List<CutSetMaskSolver.PlannedUpload> stagedCommitUploads,
             PrimitiveLongHashSet uploadedKeySet,
             PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
             PrimitiveLongHashSet retireSet,
             boolean[] rootPending,
             boolean[] pendingWork) {
@@ -1279,12 +1285,14 @@ public final class RootHorizonGridScanner {
                                     remaining,
                                     uploads,
                                     plannedUploads,
+                                    stagedCommitUploads,
                                     uploadedKeySet,
                                     hideSet,
+                                    unhideSet,
                                     retireSet,
                                     rootPending,
                                     fbBudgetNs)
-                            : admitBoundedFallbackLod1Roots(
+                            : admitBoundedFallbackLod1RootsInternal(
                                     missingRootBlocksForL1Fallback,
                                     rootShift,
                                     frameIndex,
@@ -1296,10 +1304,19 @@ public final class RootHorizonGridScanner {
                                     remaining,
                                     uploads,
                                     plannedUploads,
+                                    stagedCommitUploads,
                                     uploadedKeySet,
                                     hideSet,
+                                    unhideSet,
                                     retireSet,
-                                    rootPending);
+                                    rootPending,
+                                    0,
+                                    0L,
+                                    false,
+                                    null,
+                                    null,
+                                    null,
+                                    null);
         }
         if (rootPending[0]) {
             pendingWork[0] = true;
@@ -1370,6 +1387,48 @@ public final class RootHorizonGridScanner {
             List<CutSetMaskSolver.PlannedUpload> plannedUploads,
             PrimitiveLongHashSet uploadedKeySet,
             PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet retireSet,
+            boolean[] pendingWork,
+            long budgetOverrideNanos) {
+        return admitBoundedFallbackLod1RootsPaced(
+                missingRootBlocksForL1Fallback,
+                rootShift,
+                frameIndex,
+                camera,
+                radii,
+                mask,
+                dataSource,
+                dataRevisionChanged,
+                cache,
+                remaining,
+                uploads,
+                plannedUploads,
+                null,
+                uploadedKeySet,
+                hideSet,
+                null,
+                retireSet,
+                pendingWork,
+                budgetOverrideNanos);
+    }
+
+    int admitBoundedFallbackLod1RootsPaced(
+            List<Long> missingRootBlocksForL1Fallback,
+            int rootShift,
+            long frameIndex,
+            LodDesiredField.CameraFieldInput camera,
+            LodDesiredField.BaselineRingRadii radii,
+            ColumnEmptyMaskView mask,
+            PyramidDataSource dataSource,
+            boolean dataRevisionChanged,
+            PyramidResidencyCache cache,
+            int remaining,
+            List<UploadTicket> uploads,
+            List<CutSetMaskSolver.PlannedUpload> plannedUploads,
+            List<CutSetMaskSolver.PlannedUpload> stagedCommitUploads,
+            PrimitiveLongHashSet uploadedKeySet,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
             PrimitiveLongHashSet retireSet,
             boolean[] pendingWork,
             long budgetOverrideNanos) {
@@ -1456,8 +1515,10 @@ public final class RootHorizonGridScanner {
                         remaining,
                         uploads,
                         plannedUploads,
+                        stagedCommitUploads,
                         uploadedKeySet,
                         hideSet,
+                        unhideSet,
                         retireSet,
                         pendingWork,
                         startColIdx,
@@ -1522,8 +1583,10 @@ public final class RootHorizonGridScanner {
                 remaining,
                 uploads,
                 plannedUploads,
+                null,
                 uploadedKeySet,
                 hideSet,
+                null,
                 retireSet,
                 pendingWork,
                 0,
@@ -1547,8 +1610,10 @@ public final class RootHorizonGridScanner {
             int remaining,
             List<UploadTicket> uploads,
             List<CutSetMaskSolver.PlannedUpload> plannedUploads,
+            List<CutSetMaskSolver.PlannedUpload> stagedCommitUploads,
             PrimitiveLongHashSet uploadedKeySet,
             PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
             PrimitiveLongHashSet retireSet,
             boolean[] pendingWork,
             int startColIdx,
@@ -1571,7 +1636,7 @@ public final class RootHorizonGridScanner {
                 scratchBuf != null ? scratchBuf : new FallbackCandBuffer();
         colCandidates.clear();
         if (hasPrioSet) {
-            appendMissingPriorityHandoffColumns(
+            FallbackCandBuffer.appendMissingPriorityHandoffColumns(
                     priorityHandoffCols,
                     seenPrioCols,
                     rootShift,
@@ -1581,6 +1646,7 @@ public final class RootHorizonGridScanner {
                     cache,
                     uploadedKeySet,
                     hideSet,
+                    unhideSet,
                     retireSet,
                     colCandidates);
             priorityHandoffCols.forEach(seenPrioCols::add);
@@ -1592,7 +1658,9 @@ public final class RootHorizonGridScanner {
                 long rootTiered = PackedNodeKey.withTier(missingRoot, ResidencyTier.SUPER);
                 PyramidResidencyCache.NodeEntry rootEntry = cache.entry(rootTiered);
                 if (rootEntry != null) {
-                    if (rootEntry.state == PyramidResidencyCache.NodeResidencyState.ACTIVE
+                    if ((rootEntry.state == PyramidResidencyCache.NodeResidencyState.ACTIVE
+                                    || (unhideSet != null
+                                            && CutSetMaskSolver.containsKey(unhideSet, rootTiered)))
                             && !CutSetMaskSolver.containsKey(hideSet, rootTiered)
                             && !CutSetMaskSolver.containsKey(retireSet, rootTiered)) {
                         continue;
@@ -1633,7 +1701,7 @@ public final class RootHorizonGridScanner {
                     int szStart = Math.max(z0, rz << 3);
                     int szEnd = Math.min(z0 + ext, (rz + 1) << 3);
                     if (rootIsResident && rootShift >= 2) {
-                        collectUncoveredResidentRootColumns(
+                        FallbackCandBuffer.collectUncoveredResidentRootColumns(
                                 sxStart,
                                 sxEnd,
                                 szStart,
@@ -1648,6 +1716,7 @@ public final class RootHorizonGridScanner {
                                 cache,
                                 uploadedKeySet,
                                 hideSet,
+                                unhideSet,
                                 retireSet,
                                 hasPrioSet,
                                 seenPrioCols,
@@ -1733,7 +1802,7 @@ public final class RootHorizonGridScanner {
             int y0 = cY0[rawIdx];
             int y1 = cY1[rawIdx];
             boolean rootIsResident = (fl & FallbackCandBuffer.FLAG_ROOT_RESIDENT) != 0;
-            if (!collectFallbackColumnTickets(
+            if (!FallbackCandBuffer.collectFallbackColumnTickets(
                     sx,
                     sz,
                     y0,
@@ -1745,8 +1814,11 @@ public final class RootHorizonGridScanner {
                     mask,
                     dataSource,
                     cache,
+                    plannedUploads,
+                    stagedCommitUploads,
                     uploadedKeySet,
                     hideSet,
+                    unhideSet,
                     retireSet,
                     pendingWork,
                     outTruncated,
@@ -1804,232 +1876,5 @@ public final class RootHorizonGridScanner {
             outTruncated[0] = true;
         }
         return remaining;
-    }
-
-    private static boolean collectFallbackColumnTickets(
-            int sx,
-            int sz,
-            int y0,
-            int y1,
-            int rootShift,
-            boolean rootIsResident,
-            long frameIndex,
-            LodDesiredField.CameraFieldInput camera,
-            ColumnEmptyMaskView mask,
-            PyramidDataSource dataSource,
-            PyramidResidencyCache cache,
-            PrimitiveLongHashSet uploadedKeySet,
-            PrimitiveLongHashSet hideSet,
-            PrimitiveLongHashSet retireSet,
-            boolean[] pendingWork,
-            boolean[] outTruncated,
-            List<UploadTicket> colTickets) {
-        if (rootShift >= 2
-                && CutSetUrgentSplitPlanner.hasActiveSuperInHorizontalColumn(
-                        sx,
-                        sz,
-                        camera.minSecY(),
-                        camera.maxSecY(),
-                        rootShift,
-                        cache,
-                        uploadedKeySet,
-                        hideSet,
-                        retireSet)) {
-            return false;
-        }
-        boolean colHasL0 = mask.isColumnLiveLoaded(sx, sz);
-        int lastL2Ny = Integer.MIN_VALUE;
-        boolean lastL2Skip = false;
-        colTickets.clear();
-        for (int sy = y1 - 1; sy >= y0; sy--) {
-            if (colHasL0 && mask.isL0Known(sx, sy, sz)) {
-                continue;
-            }
-            int l2Ny = sy >> 2;
-            if (l2Ny != lastL2Ny) {
-                lastL2Ny = l2Ny;
-                lastL2Skip =
-                        CutSetUrgentSplitPlanner.isCoveredByActiveSuperAncestorOrSplitL2(
-                                sx, sy, sz, rootShift, cache, uploadedKeySet, hideSet, retireSet);
-                if (!lastL2Skip && rootIsResident && rootShift >= 2) {
-                    long l2Canonical = PackedNodeKey.fromSection(2, sx, sy, sz);
-                    if (dataSource.hasNodeData(l2Canonical, ResidencyTier.SUPER)
-                            || dataSource.isDataLoadPending(l2Canonical, ResidencyTier.SUPER)) {
-                        lastL2Skip = true;
-                    }
-                }
-            }
-            if (lastL2Skip) {
-                continue;
-            }
-            long secCanonical = PackedNodeKey.packLod0(sx, sy, sz);
-            long secTiered = PackedNodeKey.withTier(secCanonical, ResidencyTier.L1_2M);
-            if (cache.isResident(secTiered)
-                    || CutSetMaskSolver.containsKey(uploadedKeySet, secTiered)) {
-                continue;
-            }
-            if (cache.isInQuarantine(secTiered)
-                    || (!dataSource.hasNodeData(secCanonical, ResidencyTier.L1_2M)
-                            && dataSource.isDataLoadPending(secCanonical, ResidencyTier.L1_2M))) {
-                pendingWork[0] = true;
-                if (outTruncated != null) {
-                    outTruncated[0] = true;
-                }
-                break;
-            }
-            if (!dataSource.hasNodeData(secCanonical, ResidencyTier.L1_2M)) {
-                continue;
-            }
-            colTickets.add(
-                    CutSetMaskSolver.buildNativeTicket(
-                            secCanonical,
-                            ResidencyTier.L1_2M,
-                            1,
-                            0,
-                            false,
-                            frameIndex,
-                            dataSource));
-        }
-        return !colTickets.isEmpty();
-    }
-
-    private static void appendMissingPriorityHandoffColumns(
-            PrimitiveLongHashSet priorityHandoffCols,
-            PrimitiveLongHashSet seenPrioCols,
-            int rootShift,
-            LodDesiredField.CameraFieldInput camera,
-            double maxFallbackDistSq,
-            PyramidDataSource dataSource,
-            PyramidResidencyCache cache,
-            PrimitiveLongHashSet uploadedKeySet,
-            PrimitiveLongHashSet hideSet,
-            PrimitiveLongHashSet retireSet,
-            FallbackCandBuffer out) {
-        int minSecY = camera.minSecY();
-        int maxSecY = camera.maxSecY();
-        int rootExt = 1 << rootShift;
-        int minNy = Math.floorDiv(minSecY, rootExt);
-        int maxNy = Math.floorDiv(maxSecY, rootExt);
-        priorityHandoffCols.forEach(colKey -> {
-            if (seenPrioCols.contains(colKey)) {
-                return;
-            }
-            int sx = ColumnEmptyMaskTable.unpackColX(colKey);
-            int sz = ColumnEmptyMaskTable.unpackColZ(colKey);
-            double distSq =
-                    CutSetMaskSolver.nearestHorizBoxDistSq(
-                            sx * 16.0, sz * 16.0, 16.0, camera.camX(), camera.camZ());
-            if (distSq > maxFallbackDistSq || !dataSource.hasAnyLod1InColumn(sx, sz)) {
-                return;
-            }
-            if (rootShift <= 0) {
-                out.add(sx, sz, minSecY, maxSecY + 1, distSq, false, true);
-                return;
-            }
-            int nx = sx >> rootShift;
-            int nz = sz >> rootShift;
-            // Top-down ny order so bright surface (ny=0/+1) always sorts and admits ahead of
-            // deepslate (ny=-1).
-            for (int ny = maxNy; ny >= minNy; ny--) {
-                long rootCanon = PackedNodeKey.pack(rootShift, nx, nz, ny);
-                long rootTiered = PackedNodeKey.withTier(rootCanon, ResidencyTier.SUPER);
-                PyramidResidencyCache.NodeEntry rootEntry = cache.entry(rootTiered);
-                boolean rootIsResident = false;
-                if (rootEntry != null) {
-                    if (rootEntry.state == PyramidResidencyCache.NodeResidencyState.ACTIVE
-                            && !CutSetMaskSolver.containsKey(hideSet, rootTiered)
-                            && !CutSetMaskSolver.containsKey(retireSet, rootTiered)) {
-                        continue;
-                    }
-                    rootIsResident = true;
-                } else if (CutSetMaskSolver.containsKey(uploadedKeySet, rootTiered)) {
-                    // Owning super-node root was already uploaded in Phase 6 on this frame.
-                    continue;
-                }
-                int y0 = Math.max(minSecY, ny << rootShift);
-                int y1 = Math.min(maxSecY + 1, (ny + 1) << rootShift);
-                if (y0 < y1) {
-                    out.add(sx, sz, y0, y1, distSq, rootIsResident, true);
-                }
-            }
-        });
-    }
-
-    private static void collectUncoveredResidentRootColumns(
-            int sxStart,
-            int sxEnd,
-            int szStart,
-            int szEnd,
-            int y0,
-            int y1,
-            int rootShift,
-            LodDesiredField.CameraFieldInput camera,
-            double maxFallbackDistSq,
-            ColumnEmptyMaskView mask,
-            PyramidDataSource dataSource,
-            PyramidResidencyCache cache,
-            PrimitiveLongHashSet uploadedKeySet,
-            PrimitiveLongHashSet hideSet,
-            PrimitiveLongHashSet retireSet,
-            boolean hasPrioSet,
-            PrimitiveLongHashSet seenPrioCols,
-            FallbackCandBuffer out) {
-        for (int bx = sxStart; bx < sxEnd; bx += 4) {
-            int bxEnd = Math.min(sxEnd, bx + 4);
-            for (int bz = szStart; bz < szEnd; bz += 4) {
-                int bzEnd = Math.min(szEnd, bz + 4);
-                int uncovY0 = Integer.MAX_VALUE;
-                int uncovY1 = Integer.MIN_VALUE;
-                for (int sy4 = y0 & ~3; sy4 < y1; sy4 += 4) {
-                    int sliceY0 = Math.max(y0, sy4);
-                    int sliceY1 = Math.min(y1, sy4 + 4);
-                    if (!CutSetUrgentSplitPlanner.isCoveredByActiveSuperAncestorOrSplitL2(
-                            bx,
-                            sliceY0,
-                            bz,
-                            rootShift,
-                            cache,
-                            uploadedKeySet,
-                            hideSet,
-                            retireSet)) {
-                        if (sliceY0 < uncovY0) {
-                            uncovY0 = sliceY0;
-                        }
-                        if (sliceY1 > uncovY1) {
-                            uncovY1 = sliceY1;
-                        }
-                    }
-                }
-                if (uncovY0 >= uncovY1) {
-                    continue;
-                }
-                int uncovSpan = uncovY1 - uncovY0;
-                int uncovFullMask = uncovSpan <= 16 ? ((1 << uncovSpan) - 1) : 0;
-                for (int sx = bx; sx < bxEnd; sx++) {
-                    for (int sz = bz; sz < bzEnd; sz++) {
-                        double distSq =
-                                CutSetMaskSolver.nearestHorizBoxDistSq(
-                                        sx * 16.0, sz * 16.0, 16.0, camera.camX(), camera.camZ());
-                        if (distSq > maxFallbackDistSq) {
-                            continue;
-                        }
-                        if (uncovFullMask != 0
-                                && (mask.columnRangeKnownEmptyBits16(sx, sz, uncovY0, uncovSpan)
-                                                & uncovFullMask)
-                                        == uncovFullMask) {
-                            continue;
-                        }
-                        if (!dataSource.hasAnyLod1InColumnYRange(sx, sz, uncovY0, uncovY1)) {
-                            continue;
-                        }
-                        long colKey = ((long) sx << 32) | (sz & 0xFFFF_FFFFL);
-                        if (hasPrioSet && seenPrioCols.contains(colKey)) {
-                            continue;
-                        }
-                        out.add(sx, sz, uncovY0, uncovY1, distSq, true, false);
-                    }
-                }
-            }
-        }
     }
 }

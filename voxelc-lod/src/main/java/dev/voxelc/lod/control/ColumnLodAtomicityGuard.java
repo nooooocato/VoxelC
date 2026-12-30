@@ -31,7 +31,222 @@ final class ColumnLodAtomicityGuard {
         static final LocalExclusions EMPTY = new LocalExclusions(null, null, null, null, null);
     }
 
+    private static final int[] PROBE_SHIFTS = {4, 3, 2, 0};
+
     private ColumnLodAtomicityGuard() {}
+
+    /**
+     * Returns {@code true} iff unhiding {@code entry} to {@code ACTIVE} in Phase 2 causes zero
+     * horizontal column-LOD conflict with {@code cache}/{@code unhideSet} (and, for super-nodes,
+     * zero conflict with any non-retired refined vertical sibling at the same shift).
+     */
+    static boolean canUnhideEntryWithoutColumnConflict(
+            PyramidResidencyCache.NodeEntry entry,
+            PyramidResidencyCache cache,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
+            PrimitiveLongHashSet retireSet) {
+        if (entry == null || cache == null || entry.lodLevel <= 0) {
+            return true;
+        }
+        if (hasConflictingCacheLodForFootprint(
+                entry.canonicalKey,
+                entry.nodeShift,
+                entry.lodLevel,
+                entry.tieredKey,
+                cache,
+                hideSet,
+                unhideSet,
+                retireSet)) {
+            return false;
+        }
+        if (entry.nodeShift > 0) {
+            long horizKey =
+                    PackedNodeKey.pack(
+                            entry.nodeShift,
+                            PackedNodeKey.nx(entry.canonicalKey),
+                            PackedNodeKey.nz(entry.canonicalKey),
+                            0);
+            for (PyramidResidencyCache.NodeEntry sib = cache.firstInHorizColumn(horizKey);
+                    sib != null;
+                    sib = sib.horizNext) {
+                if (sib.tieredKey == entry.tieredKey
+                        || isHiddenOrRetired(
+                                sib.tieredKey, hideSet, retireSet, LocalExclusions.EMPTY)
+                        || sib.state != PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN
+                        || (unhideSet != null
+                                && CutSetMaskSolver.containsKey(unhideSet, sib.tieredKey))) {
+                    continue;
+                }
+                if (sib.hiddenEmptyRefined || CutSetMaskSolver.hasNonRetiredChild(sib, retireSet)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Returns {@code true} iff horizontal chunk column {@code (sx, sz)} already has an {@code
+     * ACTIVE}, unhiding, or same-frame planned/staged macro entry at {@code lodLevel > 1} (blocking
+     * fallback {@code L1_2M} admission to prevent 3D overlap and mixed-LOD columns).
+     */
+    static boolean hasColumnMacroLodConflictForFallbackL1(
+            int sx,
+            int sz,
+            PyramidResidencyCache cache,
+            List<CutSetMaskSolver.PlannedUpload> sameFramePlannedUploads,
+            List<CutSetMaskSolver.PlannedUpload> sameFrameStagedCommits,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
+            PrimitiveLongHashSet retireSet) {
+        if (cache != null
+                && hasConflictingCacheLodForFootprint(
+                        PackedNodeKey.packLod0(sx, 0, sz),
+                        0,
+                        1,
+                        -1L,
+                        cache,
+                        hideSet,
+                        unhideSet,
+                        retireSet)) {
+            return true;
+        }
+        return hasSameFrameMacroUploadCoveringColumn(
+                        sx, sz, sameFramePlannedUploads, true, hideSet, retireSet)
+                || hasSameFrameMacroUploadCoveringColumn(
+                        sx, sz, sameFrameStagedCommits, false, hideSet, retireSet);
+    }
+
+    private static boolean hasConflictingCacheLodForFootprint(
+            long canonicalKey,
+            int nodeShift,
+            int targetLod,
+            long skipTieredKey,
+            PyramidResidencyCache cache,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
+            PrimitiveLongHashSet retireSet) {
+        if (cache.allEntries().isEmpty()) {
+            return false;
+        }
+        int shift = Math.clamp(nodeShift, 0, 4);
+        int span = 1 << shift;
+        int x0 = PackedNodeKey.originSectionX(canonicalKey);
+        int z0 = PackedNodeKey.originSectionZ(canonicalKey);
+        for (int ps : PROBE_SHIFTS) {
+            if (hasConflictingShiftFootprint(
+                    ps,
+                    x0,
+                    z0,
+                    span,
+                    targetLod,
+                    skipTieredKey,
+                    cache,
+                    hideSet,
+                    unhideSet,
+                    retireSet)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasConflictingShiftFootprint(
+            int probeShift,
+            int x0,
+            int z0,
+            int span,
+            int targetLod,
+            long skipTieredKey,
+            PyramidResidencyCache cache,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
+            PrimitiveLongHashSet retireSet) {
+        int step = 1 << probeShift;
+        if (span <= step) {
+            return hasConflictingHorizBucket(
+                    PackedNodeKey.pack(probeShift, x0 >> probeShift, z0 >> probeShift, 0),
+                    targetLod,
+                    skipTieredKey,
+                    cache,
+                    hideSet,
+                    unhideSet,
+                    retireSet);
+        }
+        for (int dz = 0; dz < span; dz += step) {
+            int nz = (z0 + dz) >> probeShift;
+            for (int dx = 0; dx < span; dx += step) {
+                if (hasConflictingHorizBucket(
+                        PackedNodeKey.pack(probeShift, (x0 + dx) >> probeShift, nz, 0),
+                        targetLod,
+                        skipTieredKey,
+                        cache,
+                        hideSet,
+                        unhideSet,
+                        retireSet)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasConflictingHorizBucket(
+            long horizKey,
+            int targetLod,
+            long skipTieredKey,
+            PyramidResidencyCache cache,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
+            PrimitiveLongHashSet retireSet) {
+        for (PyramidResidencyCache.NodeEntry e = cache.firstInHorizColumn(horizKey);
+                e != null;
+                e = e.horizNext) {
+            if (e.tieredKey == skipTieredKey
+                    || e.lodLevel <= 0
+                    || e.lodLevel == targetLod
+                    || isHiddenOrRetired(e.tieredKey, hideSet, retireSet, LocalExclusions.EMPTY)
+                    || !isActiveOrUnhiding(e, unhideSet)) {
+                continue;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean hasSameFrameMacroUploadCoveringColumn(
+            int sx,
+            int sz,
+            List<CutSetMaskSolver.PlannedUpload> list,
+            boolean skipPreUploadOnly,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet retireSet) {
+        if (list == null || list.isEmpty()) {
+            return false;
+        }
+        for (int i = 0, n = list.size(); i < n; i++) {
+            CutSetMaskSolver.PlannedUpload pu = list.get(i);
+            if ((skipPreUploadOnly && pu.preUploadOnly())
+                    || pu.initialState() != PyramidResidencyCache.NodeResidencyState.ACTIVE) {
+                continue;
+            }
+            UploadTicket t = pu.ticket();
+            if (t.lodLevel() <= 1
+                    || isHiddenOrRetired(
+                            t.tieredNodeKey(), hideSet, retireSet, LocalExclusions.EMPTY)) {
+                continue;
+            }
+            long canonical = PackedNodeKey.stripTier(t.tieredNodeKey());
+            int x0 = PackedNodeKey.originSectionX(canonical);
+            int z0 = PackedNodeKey.originSectionZ(canonical);
+            int span = 1 << Math.clamp(t.nodeShift(), 0, 4);
+            if (sx >= x0 && sx < x0 + span && sz >= z0 && sz < z0 + span) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     /**
      * Returns {@code true} iff admitting {@code colCands} as {@code ACTIVE} whole-column roots
@@ -413,43 +628,18 @@ final class ColumnLodAtomicityGuard {
             int sz = z0 + dz;
             for (int dx = 0; dx < span; dx++) {
                 int sx = x0 + dx;
-                if (probeHorizKeyInCache(
-                                lodByCol,
-                                probedHoriz,
-                                PackedNodeKey.pack(0, sx, sz, 0),
-                                cache,
-                                hideSet,
-                                unhideSet,
-                                retireSet,
-                                excl)
-                        || probeHorizKeyInCache(
-                                lodByCol,
-                                probedHoriz,
-                                PackedNodeKey.pack(2, sx >> 2, sz >> 2, 0),
-                                cache,
-                                hideSet,
-                                unhideSet,
-                                retireSet,
-                                excl)
-                        || probeHorizKeyInCache(
-                                lodByCol,
-                                probedHoriz,
-                                PackedNodeKey.pack(3, sx >> 3, sz >> 3, 0),
-                                cache,
-                                hideSet,
-                                unhideSet,
-                                retireSet,
-                                excl)
-                        || probeHorizKeyInCache(
-                                lodByCol,
-                                probedHoriz,
-                                PackedNodeKey.pack(4, sx >> 4, sz >> 4, 0),
-                                cache,
-                                hideSet,
-                                unhideSet,
-                                retireSet,
-                                excl)) {
-                    return true;
+                for (int ps : PROBE_SHIFTS) {
+                    if (probeHorizKeyInCache(
+                            lodByCol,
+                            probedHoriz,
+                            PackedNodeKey.pack(ps, sx >> ps, sz >> ps, 0),
+                            cache,
+                            hideSet,
+                            unhideSet,
+                            retireSet,
+                            excl)) {
+                        return true;
+                    }
                 }
             }
         }

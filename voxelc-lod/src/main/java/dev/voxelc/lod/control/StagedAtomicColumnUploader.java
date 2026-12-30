@@ -334,6 +334,15 @@ final class StagedAtomicColumnUploader {
                     stagedEmptyKeys.remove(pu.ticket().tieredNodeKey());
                 }
             }
+            if (localExclusions != null && localExclusions.handoffRetires() != null) {
+                List<CutSetMaskSolver.PlannedHandoffRetire> hrs = localExclusions.handoffRetires();
+                for (int i = 0, n = hrs.size(); i < n; i++) {
+                    if (stagedEmptyKeys.contains(hrs.get(i).replacementUploadKey())) {
+                        abortAndRetireAll(retireSet, cache);
+                        return StageDecision.SKIP_BUSY;
+                    }
+                }
+            }
         }
         PrimitiveLongLongMap stagedColLod = null;
         if (resumingThisColumn && !stagedResidentKeys.isEmpty()) {
@@ -695,6 +704,24 @@ final class StagedAtomicColumnUploader {
         long canon = PackedNodeKey.stripTier(tieredRootKey);
         return PackedNodeKey.columnKey(
                 PackedNodeKey.nodeShift(canon), PackedNodeKey.nx(canon), PackedNodeKey.nz(canon));
+    }
+
+    static boolean isCriticalEmptyOutcome(
+            CutSetMaskSolver.PlannedUpload pu,
+            List<CutSetMaskSolver.PlannedHandoffRetire> handoffRetires) {
+        if (pu.initialState() == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN) {
+            return true;
+        }
+        if (handoffRetires == null || handoffRetires.isEmpty()) {
+            return false;
+        }
+        long key = pu.ticket().tieredNodeKey();
+        for (int i = 0, n = handoffRetires.size(); i < n; i++) {
+            if (handoffRetires.get(i).replacementUploadKey() == key) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static long resolveGroupRoot(long key, PrimitiveLongLongMap newUploadParentMap) {

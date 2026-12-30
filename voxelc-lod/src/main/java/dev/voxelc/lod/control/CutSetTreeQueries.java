@@ -1430,6 +1430,7 @@ final class CutSetTreeQueries {
         boolean effectiveDataChange =
                 dataRevisionChanged
                         || (pacing != null && readableVer != pacing.lastL0ReadableVer());
+        PrimitiveLongList deferredShift0Unhides = pacing != null ? new PrimitiveLongList() : null;
         if (pacing != null
                 && pacing.hasIncrementalL0Baseline(mask)
                 && mask instanceof ColumnEmptyMaskTable maskTable
@@ -1447,6 +1448,7 @@ final class CutSetTreeQueries {
                         plannedHides,
                         urgentSplitNodes,
                         parentsWithVacatedL0,
+                        deferredShift0Unhides,
                         stats,
                         pendingWork)) {
             boolean hadUrgentOrDelta =
@@ -1462,6 +1464,7 @@ final class CutSetTreeQueries {
                     urgentSplitNodes,
                     parentsWithVacatedL0,
                     hadUrgentOrDelta);
+            appendDeferredShift0Unhides(pacing, deferredShift0Unhides);
             return;
         }
         reconcileL0PrecedenceFullScan(
@@ -1476,6 +1479,7 @@ final class CutSetTreeQueries {
                 plannedHides,
                 urgentSplitNodes,
                 parentsWithVacatedL0,
+                deferredShift0Unhides,
                 stats);
         if (pacing != null) {
             pacing.recordFullL0ReconcileCount();
@@ -1491,6 +1495,18 @@ final class CutSetTreeQueries {
                     urgentSplitNodes,
                     parentsWithVacatedL0,
                     hadUrgentOrDelta);
+            appendDeferredShift0Unhides(pacing, deferredShift0Unhides);
+        }
+    }
+
+    private static void appendDeferredShift0Unhides(
+            CutSetSolverPacingState pacing, PrimitiveLongList deferredShift0Unhides) {
+        if (deferredShift0Unhides == null || deferredShift0Unhides.isEmpty()) {
+            return;
+        }
+        PrimitiveLongList target = pacing.deferredL0UrgentKeys();
+        for (int i = 0, n = deferredShift0Unhides.size(); i < n; i++) {
+            target.add(deferredShift0Unhides.get(i));
         }
     }
 
@@ -1508,6 +1524,7 @@ final class CutSetTreeQueries {
             List<CutSetMaskSolver.PlannedHide> plannedHides,
             List<PyramidResidencyCache.NodeEntry> urgentSplitNodes,
             List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
+            PrimitiveLongList deferredShift0Unhides,
             int[] stats,
             boolean[] pendingWork) {
         PrimitiveLongHashSet dirtyCols = pacing.dirtyColsScratch;
@@ -1544,6 +1561,7 @@ final class CutSetTreeQueries {
                         plannedHides,
                         urgentSplitNodes,
                         parentsWithVacatedL0,
+                        deferredShift0Unhides,
                         visitedNodes,
                         stats);
                 for (int shift = 2; shift <= PackedNodeKey.MAX_NODE_SHIFT; shift++) {
@@ -1562,6 +1580,7 @@ final class CutSetTreeQueries {
                                 plannedHides,
                                 urgentSplitNodes,
                                 parentsWithVacatedL0,
+                                deferredShift0Unhides,
                                 visitedNodes,
                                 stats);
                     }
@@ -1583,6 +1602,7 @@ final class CutSetTreeQueries {
                     plannedHides,
                     urgentSplitNodes,
                     parentsWithVacatedL0,
+                    deferredShift0Unhides,
                     visitedNodes,
                     stats);
             if (dn != null
@@ -1600,6 +1620,7 @@ final class CutSetTreeQueries {
                         plannedHides,
                         urgentSplitNodes,
                         parentsWithVacatedL0,
+                        deferredShift0Unhides,
                         visitedNodes,
                         stats);
             }
@@ -1619,6 +1640,7 @@ final class CutSetTreeQueries {
                     plannedHides,
                     urgentSplitNodes,
                     parentsWithVacatedL0,
+                    deferredShift0Unhides,
                     visitedNodes,
                     stats);
         }
@@ -1642,6 +1664,7 @@ final class CutSetTreeQueries {
                             plannedHides,
                             urgentSplitNodes,
                             parentsWithVacatedL0,
+                            deferredShift0Unhides,
                             visitedNodes,
                             stats);
                 } else if (retired.nodeShift == 0 && retired.tier == ResidencyTier.L1_2M) {
@@ -1656,6 +1679,7 @@ final class CutSetTreeQueries {
                             plannedHides,
                             urgentSplitNodes,
                             parentsWithVacatedL0,
+                            deferredShift0Unhides,
                             visitedNodes,
                             stats);
                 }
@@ -1705,6 +1729,7 @@ final class CutSetTreeQueries {
                                 plannedHides,
                                 urgentSplitNodes,
                                 parentsWithVacatedL0,
+                                deferredShift0Unhides,
                                 visitedNodes,
                                 stats);
                     }
@@ -1736,6 +1761,7 @@ final class CutSetTreeQueries {
             List<CutSetMaskSolver.PlannedHide> plannedHides,
             List<PyramidResidencyCache.NodeEntry> urgentSplitNodes,
             List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
+            PrimitiveLongList deferredShift0Unhides,
             PrimitiveLongHashSet visitedNodes,
             int[] stats) {
         for (PyramidResidencyCache.NodeEntry e = cache.firstInHorizColumn(horizKey);
@@ -1754,6 +1780,7 @@ final class CutSetTreeQueries {
                     plannedHides,
                     urgentSplitNodes,
                     parentsWithVacatedL0,
+                    deferredShift0Unhides,
                     visitedNodes,
                     stats);
         }
@@ -1772,6 +1799,7 @@ final class CutSetTreeQueries {
             List<CutSetMaskSolver.PlannedHide> plannedHides,
             List<PyramidResidencyCache.NodeEntry> urgentSplitNodes,
             List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
+            PrimitiveLongList deferredShift0Unhides,
             PrimitiveLongHashSet visitedNodes,
             int[] stats) {
         if (e == null || !visitedNodes.add(e.tieredKey)) {
@@ -1793,6 +1821,7 @@ final class CutSetTreeQueries {
                 plannedHides,
                 urgentSplitNodes,
                 parentsWithVacatedL0,
+                deferredShift0Unhides,
                 stats);
     }
 
@@ -1807,6 +1836,7 @@ final class CutSetTreeQueries {
             List<CutSetMaskSolver.PlannedHide> plannedHides,
             List<PyramidResidencyCache.NodeEntry> urgentSplitNodes,
             List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
+            PrimitiveLongList deferredShift0Unhides,
             PrimitiveLongHashSet visitedNodes,
             int[] stats) {
         int sx = PackedNodeKey.originSectionX(canonicalSecKey);
@@ -1832,6 +1862,7 @@ final class CutSetTreeQueries {
                         plannedHides,
                         urgentSplitNodes,
                         parentsWithVacatedL0,
+                        deferredShift0Unhides,
                         visitedNodes,
                         stats);
             }
@@ -1850,6 +1881,7 @@ final class CutSetTreeQueries {
             List<CutSetMaskSolver.PlannedHide> plannedHides,
             List<PyramidResidencyCache.NodeEntry> urgentSplitNodes,
             List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
+            PrimitiveLongList deferredShift0Unhides,
             int[] stats) {
         boolean useUnionAabb = false;
         boolean unionEmpty = false;
@@ -1919,6 +1951,7 @@ final class CutSetTreeQueries {
                     plannedHides,
                     urgentSplitNodes,
                     parentsWithVacatedL0,
+                    deferredShift0Unhides,
                     stats);
         }
         if (pacing != null && aabbSkipped > 0) {
@@ -1939,10 +1972,19 @@ final class CutSetTreeQueries {
             List<CutSetMaskSolver.PlannedHide> plannedHides,
             List<PyramidResidencyCache.NodeEntry> urgentSplitNodes,
             List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
+            PrimitiveLongList deferredShift0Unhides,
             int[] stats) {
         if (e.nodeShift == 0) {
             reconcileShift0L0Precedence(
-                    e, cache, mask, retireSet, hideSet, unhideSet, plannedHides, stats);
+                    e,
+                    cache,
+                    mask,
+                    retireSet,
+                    hideSet,
+                    unhideSet,
+                    plannedHides,
+                    deferredShift0Unhides,
+                    stats);
         } else if (e.childCount == 0) {
             CutSetMaskSolver.L0Coverage cov = classifyL0Coverage(e.canonicalKey, mask, dataSource);
             if (cov == CutSetMaskSolver.L0Coverage.ALL_L0) {
@@ -1953,16 +1995,20 @@ final class CutSetTreeQueries {
             } else if (cov == CutSetMaskSolver.L0Coverage.NONE) {
                 if (e.state == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN) {
                     if (e.hiddenEmptyRefined) {
-                        if ((dataRevisionChanged
+                        if ((e.hadL0SkippedChild
+                                        || dataRevisionChanged
                                         || hasNonRetiredFallbackRootInBounds(
                                                 e.canonicalKey, cache, retireSet))
                                 && hasUncoveredNonL0SubCell(
                                         e, cache, mask, dataSource, retireSet)) {
                             parentsWithVacatedL0.add(e);
                         }
-                    } else {
+                    } else if (ColumnLodAtomicityGuard.canUnhideEntryWithoutColumnConflict(
+                            e, cache, hideSet, unhideSet, retireSet)) {
                         unhideSet.add(e.tieredKey);
                         stats[3]++;
+                    } else if (hasUncoveredNonL0SubCell(e, cache, mask, dataSource, retireSet)) {
+                        parentsWithVacatedL0.add(e);
                     }
                 }
             } else {
@@ -1985,6 +2031,7 @@ final class CutSetTreeQueries {
             PrimitiveLongHashSet hideSet,
             PrimitiveLongHashSet unhideSet,
             List<CutSetMaskSolver.PlannedHide> plannedHides,
+            PrimitiveLongList deferredShift0Unhides,
             int[] stats) {
         int sx = PackedNodeKey.originSectionX(e.canonicalKey);
         int sy = PackedNodeKey.originSectionY(e.canonicalKey);
@@ -2006,8 +2053,13 @@ final class CutSetTreeQueries {
         } else if (e.state == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN
                 && e.hiddenByL0
                 && !CutSetMaskSolver.hasNonRetiredChild(e, retireSet)) {
-            unhideSet.add(e.tieredKey);
-            stats[3]++;
+            if (ColumnLodAtomicityGuard.canUnhideEntryWithoutColumnConflict(
+                    e, cache, hideSet, unhideSet, retireSet)) {
+                unhideSet.add(e.tieredKey);
+                stats[3]++;
+            } else if (deferredShift0Unhides != null) {
+                deferredShift0Unhides.add(e.tieredKey);
+            }
         }
     }
 

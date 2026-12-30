@@ -863,6 +863,7 @@ final class CutSetUrgentSplitPlanner {
             PyramidResidencyCache cache,
             PrimitiveLongHashSet uploadedKeySet,
             PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
             PrimitiveLongHashSet retireSet) {
         for (int pShift = 2; pShift <= rootShift; pShift++) {
             long ancTiered =
@@ -871,9 +872,11 @@ final class CutSetUrgentSplitPlanner {
             if (retireSet != null && CutSetMaskSolver.containsKey(retireSet, ancTiered)) {
                 continue;
             }
-            if (uploadedKeySet != null
-                    && CutSetMaskSolver.containsKey(uploadedKeySet, ancTiered)
-                    && (hideSet == null || !CutSetMaskSolver.containsKey(hideSet, ancTiered))) {
+            if ((hideSet == null || !CutSetMaskSolver.containsKey(hideSet, ancTiered))
+                    && ((uploadedKeySet != null
+                                    && CutSetMaskSolver.containsKey(uploadedKeySet, ancTiered))
+                            || (unhideSet != null
+                                    && CutSetMaskSolver.containsKey(unhideSet, ancTiered)))) {
                 return true;
             }
             PyramidResidencyCache.NodeEntry anc = cache.entry(ancTiered);

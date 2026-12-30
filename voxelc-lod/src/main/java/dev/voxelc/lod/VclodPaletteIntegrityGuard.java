@@ -179,6 +179,26 @@ public final class VclodPaletteIntegrityGuard {
         return true;
     }
 
+    /**
+     * Returns {@code true} iff a decoded non-empty voxel page contains at least one voxel quad
+     * whose stored non-sentinel material key failed resolution ({@code liveMat == 0}).
+     */
+    public static boolean hasUnresolvedSentinelVoxelQuads(
+            int totalVoxelQuadCount, int unresolvedVoxelQuadCount) {
+        return totalVoxelQuadCount > 0 && unresolvedVoxelQuadCount > 0;
+    }
+
+    /**
+     * Returns {@code true} iff {@code decoded} contains at least one voxel quad whose stored
+     * non-sentinel material key failed resolution ({@code liveMat == 0}).
+     */
+    public static boolean hasUnresolvedSentinelVoxelQuads(
+            VclodV5Codec.OffHeapPageDecodeScratch decoded) {
+        return decoded != null
+                && hasUnresolvedSentinelVoxelQuads(
+                        decoded.totalVoxelQuadCount(), decoded.unresolvedVoxelQuadCount());
+    }
+
     /** Decodes and resolves a v5 page material palette from {@code buf}. */
     static int[] readMaterialPalette(
             ByteBuffer buf, VclodCodec.MaterialIdResolver resolver, int maxPaletteEntries) {
@@ -195,12 +215,15 @@ public final class VclodPaletteIntegrityGuard {
             byte role = buf.get();
             if (p == 0 && strLen == 0) {
                 liveMats[0] = 0;
+            } else if (strLen == 0) {
+                throw new IllegalArgumentException(
+                        "Invalid empty .vclod v5 MaterialKey at slot " + p);
             } else {
                 int resolved =
                         resolver.resolveMaterialId(
                                 new VclodCodec.MaterialKey(
                                         new String(strBytes, StandardCharsets.UTF_8), role));
-                if (resolved < 0 || resolved > 0xFFFF) {
+                if (resolved <= 0 || resolved > 0xFFFF) {
                     throw new IllegalArgumentException("Unresolved .vclod v5 MaterialKey");
                 }
                 liveMats[p] = resolved;

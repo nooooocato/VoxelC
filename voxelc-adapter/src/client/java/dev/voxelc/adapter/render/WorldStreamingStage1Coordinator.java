@@ -1438,12 +1438,12 @@ public final class WorldStreamingStage1Coordinator {
         int whiteMatId =
                 mats.resolveMaterialIdByStableKey(
                         new VclodCodec.MaterialKey(
-                                "minecraft:block/white_concrete", VclodCodec.MaterialKey.ROLE_TOP));
+                                "minecraft:white_concrete", VclodCodec.MaterialKey.ROLE_TOP));
         if (whiteMatId <= 0) {
             whiteMatId =
                     mats.resolveMaterialIdByStableKey(
                             new VclodCodec.MaterialKey(
-                                    "minecraft:block/white_wool", VclodCodec.MaterialKey.ROLE_TOP));
+                                    "minecraft:white_wool", VclodCodec.MaterialKey.ROLE_TOP));
         }
         if (whiteMatId > 0 && mats.resolveFirstVariantAtlasUv(whiteMatId, whiteBeamUvScratch)) {
             whiteU = (whiteBeamUvScratch[0] + whiteBeamUvScratch[2]) * 0.5f;

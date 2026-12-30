@@ -19,7 +19,6 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,7 +35,6 @@ import net.minecraft.client.renderer.block.dispatch.WeightedVariants;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.Direction;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.util.RandomSource;
 import net.minecraft.util.random.Weighted;
 import net.minecraft.util.random.WeightedList;
@@ -116,6 +114,7 @@ public final class BlockMaterialRegistry {
             new ConcurrentHashMap<>();
     private final ConcurrentHashMap<VclodCodec.MaterialKey, Integer> idByStableKey =
             new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Integer, Long> spriteSigById = new ConcurrentHashMap<>();
     private final AtomicInteger version = new AtomicInteger(0);
     private final AtomicInteger resetEpoch = new AtomicInteger(0);
     private final AtomicInteger tierAPromotionEpoch = new AtomicInteger(0);
@@ -449,6 +448,12 @@ public final class BlockMaterialRegistry {
         idByKey.put(key, id);
         VclodCodec.MaterialKey stableKey = buildStableMaterialKey(key, resolved, overlayMatId != 0);
         stableKeyById.put(id, stableKey);
+        long spriteSig =
+                BlockMaterialStableKeys.computeSpriteSignature(
+                        resolved.variantSprites(), resolved.overlaySprite());
+        if (spriteSig != 0L) {
+            spriteSigById.put(id, spriteSig);
+        }
         registerStableKeyMapping(stableKey, id, resolved.tintType());
         if (id >= 0) {
             VclodCodec.MaterialKey[] skArr = fastStableKeyById;
@@ -516,57 +521,26 @@ public final class BlockMaterialRegistry {
      * {@code materialId} ({@code -1} if absent).
      */
     public int resolveMaterialIdByStableKey(VclodCodec.MaterialKey key) {
-        if (key == null || key.spriteKey().isEmpty()) {
-            return 0;
-        }
-        return idByStableKey.getOrDefault(key, -1);
+        return BlockMaterialStableKeys.resolveWithFallback(idByStableKey, key);
     }
 
     /**
      * Computes a deterministic 64-bit FNV-1a signature over all currently registered stable
-     * material keys.
+     * material keys, winning entry tint/flags, and underlying variant sprite signatures.
      */
     public long computeResourcePackHash() {
-        long h = 0xcbf29ce484222325L;
-        List<VclodCodec.MaterialKey> keys = new ArrayList<>(idByStableKey.keySet());
-        keys.sort(
-                Comparator.comparing(VclodCodec.MaterialKey::spriteKey)
-                        .thenComparingInt(VclodCodec.MaterialKey::faceRole));
-        for (VclodCodec.MaterialKey mk : keys) {
-            String s = mk.spriteKey();
-            for (int i = 0; i < s.length(); i++) {
-                h = (h ^ s.charAt(i)) * 0x100000001b3L;
-            }
-            h = (h ^ (mk.faceRole() & 0xFF)) * 0x100000001b3L;
-        }
-        return h == 0L ? 1L : h;
+        return BlockMaterialStableKeys.computeResourcePackHash(
+                idByStableKey, spriteSigById, this::entry);
     }
 
     private static VclodCodec.MaterialKey buildStableMaterialKey(
             Key key, ResolvedFaceMaterial resolved, boolean hasOverlay) {
-        String spriteKey = resolved.explicitSpriteKey();
-        if ((spriteKey == null || spriteKey.isEmpty()) && resolved.variantSprites() != null) {
-            for (TextureAtlasSprite s : resolved.variantSprites()) {
-                if (s != null && s.contents() != null) {
-                    spriteKey = s.contents().name().toString();
-                    break;
-                }
-            }
-        }
-        if (spriteKey == null || spriteKey.isEmpty()) {
-            spriteKey = BuiltInRegistries.BLOCK.getKey(key.state().getBlock()).toString();
-        }
-        byte role;
-        if (isPureFluidBlock(key.state())) {
-            role = VclodCodec.MaterialKey.ROLE_FLUID;
-        } else if (hasOverlay) {
-            role = VclodCodec.MaterialKey.ROLE_OVERLAY;
-        } else if (key.dir() == QuadDirection.UP.dir() || key.dir() == QuadDirection.DOWN.dir()) {
-            role = VclodCodec.MaterialKey.ROLE_TOP;
-        } else {
-            role = VclodCodec.MaterialKey.ROLE_SIDE;
-        }
-        return new VclodCodec.MaterialKey(spriteKey, role);
+        return BlockMaterialStableKeys.buildKey(
+                key.state(),
+                key.dir(),
+                resolved.explicitSpriteKey(),
+                hasOverlay,
+                isPureFluidBlock(key.state()));
     }
 
     void notifyVariantSpritesIngestion(
@@ -1008,6 +982,7 @@ public final class BlockMaterialRegistry {
         fastTintByStateDir = newFilledArray(fastTintByStateDir.length, Integer.MIN_VALUE);
         stableKeyById.clear();
         idByStableKey.clear();
+        spriteSigById.clear();
         fastStableKeyById = new VclodCodec.MaterialKey[fastStableKeyById.length];
         version.incrementAndGet();
     }

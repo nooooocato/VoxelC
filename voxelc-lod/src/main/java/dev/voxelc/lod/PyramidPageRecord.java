@@ -542,6 +542,24 @@ public final class PyramidPageRecord {
         return mask;
     }
 
+    /** Computes the 64-bit column occupancy mask of non-tombstone {@code LOD 1} quadrant nodes. */
+    public static long computeLod1ColMask(List<VclodV5Codec.PageNodeEntry> entries) {
+        if (entries == null || entries.isEmpty()) {
+            return 0L;
+        }
+        long mask = 0L;
+        for (int i = 0, n = entries.size(); i < n; i++) {
+            VclodV5Codec.PageNodeEntry e = entries.get(i);
+            if (e != null
+                    && (e.lodLevel() & 0x7F) == 1
+                    && !CanonicalColumnSectionCarrier.isTombstone(e)) {
+                long nk = PackedNodeKey.stripTier(e.nodeKey());
+                mask |= QuadrantData.colMaskBit(PackedNodeKey.nx(nk), PackedNodeKey.nz(nk));
+            }
+        }
+        return mask;
+    }
+
     /**
      * Clears one persisted {@code LOD 1} quadrant bit when a corrupt record is removed from the
      * disk directory.
@@ -584,15 +602,39 @@ public final class PyramidPageRecord {
         return rollupBackfillPending || (dirtyQuadrantMask != 0 && coarsenBlockingDirty);
     }
 
+    /**
+     * Single source of truth for whether dirty quadrant {@code qd} still has unpersisted or
+     * unproven data (caller must hold {@link #stateLock}).
+     */
+    public boolean hasUnpersistedQuadrantDataLocked(QuadrantData qd) {
+        return !qd.hasPreExistingDiskData
+                || !qd.persistedLod1ColMaskKnown
+                || qd.newUnpersistedSeq > flushedSeq;
+    }
+
+    /**
+     * Returns {@code true} iff this page has not been loaded from disk yet and holds a dirty warm
+     * quadrant whose on-disk {@code LOD 1} column mask is still unknown.
+     */
+    public boolean hasUnprovenWarmDirtyQuadrant() {
+        if (lod1LoadedFromDisk || fullLoadedFromDisk || dirtyQuadrantMask == 0) {
+            return false;
+        }
+        for (int q = 0; q < QUADRANT_COUNT; q++) {
+            QuadrantData qd = quadrants[q];
+            if (qd.dirty && qd.hasPreExistingDiskData && !qd.persistedLod1ColMaskKnown) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void refreshCoarsenBlockingDirtyLocked() {
         boolean blocking = hasSyncEdit && dirtyQuadrantMask != 0;
         if (!blocking && dirtyQuadrantMask != 0) {
             for (int q = 0; q < QUADRANT_COUNT; q++) {
                 QuadrantData qd = quadrants[q];
-                if (qd.dirty
-                        && (!qd.hasPreExistingDiskData
-                                || !qd.persistedLod1ColMaskKnown
-                                || qd.newUnpersistedSeq > flushedSeq)) {
+                if (qd.dirty && hasUnpersistedQuadrantDataLocked(qd)) {
                     blocking = true;
                     break;
                 }
@@ -1107,6 +1149,30 @@ public final class PyramidPageRecord {
             long writesDelta,
             long bytesDelta,
             boolean rollupComplete) {
+        return commitFlush(
+                snap,
+                updatedDiskLodMask,
+                rejectedQuadMask,
+                writesDelta,
+                bytesDelta,
+                rollupComplete,
+                null,
+                0);
+    }
+
+    /**
+     * Commits a completed disk write onto this page record while publishing exact RMW-merged {@code
+     * LOD 1} column masks for every quadrant bit set in {@code knownLod1ColMaskBits}.
+     */
+    public int commitFlush(
+            FlushSnapshot snap,
+            int updatedDiskLodMask,
+            int rejectedQuadMask,
+            long writesDelta,
+            long bytesDelta,
+            boolean rollupComplete,
+            long[] mergedLod1ColMasks,
+            int knownLod1ColMaskBits) {
         synchronized (stateLock) {
             if (updatedDiskLodMask != 0) {
                 persistedLodMask |= updatedDiskLodMask;
@@ -1126,7 +1192,10 @@ public final class PyramidPageRecord {
                     persistedQuadrantMask |= bit;
                     if ((updatedDiskLodMask & (1 << 1)) != 0) {
                         persistedLod1QuadrantMask |= bit;
-                        if (!wasPersistedLod1 || qd.fullLod1InRam) {
+                        if (mergedLod1ColMasks != null && (knownLod1ColMaskBits & bit) != 0) {
+                            qd.persistedLod1ColMask64 = mergedLod1ColMasks[q];
+                            qd.persistedLod1ColMaskKnown = true;
+                        } else if (!wasPersistedLod1 || qd.fullLod1InRam) {
                             qd.persistedLod1ColMask64 = qd.populatedLod1ColMask64;
                             qd.persistedLod1ColMaskKnown = true;
                         } else {
@@ -1172,7 +1241,10 @@ public final class PyramidPageRecord {
                                         : qd.lastDirtyNanos;
                         qd.postSnapFirstDirtyNanos = 0L;
                         qd.hasSyncEdit = qd.lastSyncEditSeq > snap.mutationSeq();
-                        if (qd.newUnpersistedSeq <= snap.mutationSeq()) {
+                        if (qd.persistedLod1ColMaskKnown
+                                && (qd.populatedLod1ColMask64 & ~qd.persistedLod1ColMask64) != 0L) {
+                            qd.newUnpersistedSeq = Math.max(qd.newUnpersistedSeq, ramMutationSeq);
+                        } else if (qd.newUnpersistedSeq <= snap.mutationSeq()) {
                             qd.newUnpersistedSeq = 0L;
                         }
                         remainingDirtyMask |= bit;

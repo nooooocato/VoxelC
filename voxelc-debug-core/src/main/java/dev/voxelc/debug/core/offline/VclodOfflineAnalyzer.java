@@ -120,8 +120,49 @@ public final class VclodOfflineAnalyzer {
             int subterraneanFullSkyCount,
             int unloadedRimWallAsymmetryCount,
             int l2CheckerboardSkyGridCount,
+            int sentinelMaterialQuadCount,
             List<AuditDefect> sampleDefects,
             long durationMs) {
+        /**
+         * Backwards-compatible 16-arg constructor defaulting {@code sentinelMaterialQuadCount = 0}.
+         */
+        public AuditReport(
+                boolean passed,
+                String resolvedPackDir,
+                int livePageCount,
+                int columnCount,
+                int staleEpochCount,
+                int verticalStrataBreakCount,
+                int crossLodWaterElevationStepCount,
+                int rollupOrphanCount,
+                int zeroLightSurfaceCount,
+                int isolatedEmptyColumnCount,
+                int crcMismatchCount,
+                int subterraneanFullSkyCount,
+                int unloadedRimWallAsymmetryCount,
+                int l2CheckerboardSkyGridCount,
+                List<AuditDefect> sampleDefects,
+                long durationMs) {
+            this(
+                    passed,
+                    resolvedPackDir,
+                    livePageCount,
+                    columnCount,
+                    staleEpochCount,
+                    verticalStrataBreakCount,
+                    crossLodWaterElevationStepCount,
+                    rollupOrphanCount,
+                    zeroLightSurfaceCount,
+                    isolatedEmptyColumnCount,
+                    crcMismatchCount,
+                    subterraneanFullSkyCount,
+                    unloadedRimWallAsymmetryCount,
+                    l2CheckerboardSkyGridCount,
+                    0,
+                    sampleDefects,
+                    durationMs);
+        }
+
         public String toJson() {
             JsonObject o = new JsonObject();
             o.addProperty("ok", true);
@@ -139,6 +180,7 @@ public final class VclodOfflineAnalyzer {
             o.addProperty("subterraneanFullSkyCount", subterraneanFullSkyCount);
             o.addProperty("unloadedRimWallAsymmetryCount", unloadedRimWallAsymmetryCount);
             o.addProperty("l2CheckerboardSkyGridCount", l2CheckerboardSkyGridCount);
+            o.addProperty("sentinelMaterialQuadCount", sentinelMaterialQuadCount);
             o.addProperty("durationMs", durationMs);
             JsonArray arr = new JsonArray();
             for (AuditDefect d : sampleDefects) {
@@ -560,6 +602,7 @@ public final class VclodOfflineAnalyzer {
                     nonEmptyLod1256Pages);
             for (VclodV5Codec.PageNodeEntry node : dec.page().nodes()) {
                 int lod = node.lodLevel() & 0x7F;
+                inspectSentinelMaterialQuads(node, lod, acc);
                 if (lod == 1 && PackedNodeKey.nodeShift(node.nodeKey()) == 0) {
                     VclodSubterraneanAuditHelper.BuriedCandidate cand =
                             VclodSubterraneanAuditHelper.inspectL1Node(
@@ -601,7 +644,8 @@ public final class VclodOfflineAnalyzer {
                         && acc.crcMismatches == 0
                         && acc.subterraneanFullSky == 0
                         && acc.unloadedRimWallAsymmetry == 0
-                        && acc.l2CheckerboardSkyGrid == 0;
+                        && acc.l2CheckerboardSkyGrid == 0
+                        && acc.sentinelMaterialQuads == 0;
         long ms = (System.nanoTime() - t0) / 1_000_000L;
         return new AuditReport(
                 passed,
@@ -618,8 +662,34 @@ public final class VclodOfflineAnalyzer {
                 acc.subterraneanFullSky,
                 acc.unloadedRimWallAsymmetry,
                 acc.l2CheckerboardSkyGrid,
+                acc.sentinelMaterialQuads,
                 List.copyOf(acc.samples),
                 ms);
+    }
+
+    private static void inspectSentinelMaterialQuads(
+            VclodV5Codec.PageNodeEntry node, int lod, AuditAcc acc) {
+        int[] vq = node.packedVoxelQuads();
+        if (vq == null || vq.length < 2) {
+            return;
+        }
+        int bad = 0;
+        for (int i = 1; i < vq.length; i += 2) {
+            if ((vq[i] & 0xFFFF) == 0) {
+                bad++;
+            }
+        }
+        if (bad > 0) {
+            acc.sentinelMaterialQuads += bad;
+            long nk = node.nodeKey();
+            acc.addSample(
+                    "SENTINEL_MATERIAL_QUAD",
+                    lod,
+                    PackedNodeKey.originSectionX(nk),
+                    PackedNodeKey.originSectionY(nk),
+                    PackedNodeKey.originSectionZ(nk),
+                    bad + " voxel quad(s) reference sentinel materialId=0");
+        }
     }
 
     /** Decodes and serializes all stored LOD sections/cells overlapping column {@code (cx, cz)}. */
@@ -1319,6 +1389,7 @@ public final class VclodOfflineAnalyzer {
         int subterraneanFullSky;
         int unloadedRimWallAsymmetry;
         int l2CheckerboardSkyGrid;
+        int sentinelMaterialQuads;
         final List<AuditDefect> samples = new ArrayList<>();
         final Map<String, Integer> sampleCountByKind = new HashMap<>();
 

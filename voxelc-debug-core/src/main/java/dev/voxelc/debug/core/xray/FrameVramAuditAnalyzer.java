@@ -42,6 +42,7 @@ public final class FrameVramAuditAnalyzer {
     public static final String SLICE_U_FRAME = "uFrame";
     public static final String SLICE_SECTION_ORDER = "sectionOrder";
     public static final String SLICE_SECTION_METAS = "sectionMetas";
+    public static final String SLICE_SENTINEL_QUAD_PREFIX = "sentinel_q_";
 
     private static final double DARK_PIXEL_LUMA_THRESHOLD = 0.018;
     private static final double SUNLIT_SCENE_MEDIAN_LUMA_MIN = 0.08;
@@ -655,9 +656,11 @@ public final class FrameVramAuditAnalyzer {
             int lodRingMismatchSlotCount,
             int insideRdEvictedSectionCount,
             List<SectionAnomaly> samples,
-            int retainedUnbakedHandoffLod0SlotCount) {
+            int retainedUnbakedHandoffLod0SlotCount,
+            int sentinelMaterialSlotCount,
+            int sentinelMaterialQuadCount) {
         public static final LodIntegritySummary EMPTY =
-                new LodIntegritySummary(-1, 0, 0, 0, 0, 0, 0, 0, List.of(), 0);
+                new LodIntegritySummary(-1, 0, 0, 0, 0, 0, 0, 0, List.of(), 0, 0, 0);
 
         public LodIntegritySummary(
                 int maxAllowedLod,
@@ -679,7 +682,51 @@ public final class FrameVramAuditAnalyzer {
                     lodRingMismatchSlotCount,
                     insideRdEvictedSectionCount,
                     samples,
+                    0,
+                    0,
                     0);
+        }
+
+        public LodIntegritySummary(
+                int maxAllowedLod,
+                int disallowedLodSlotCount,
+                int disallowedLodPixelCount,
+                int outsideRdStaleLod0SlotCount,
+                int outsideRdStaleLod0PixelCount,
+                int mixedLodColumnCount,
+                int lodRingMismatchSlotCount,
+                int insideRdEvictedSectionCount,
+                List<SectionAnomaly> samples,
+                int retainedUnbakedHandoffLod0SlotCount) {
+            this(
+                    maxAllowedLod,
+                    disallowedLodSlotCount,
+                    disallowedLodPixelCount,
+                    outsideRdStaleLod0SlotCount,
+                    outsideRdStaleLod0PixelCount,
+                    mixedLodColumnCount,
+                    lodRingMismatchSlotCount,
+                    insideRdEvictedSectionCount,
+                    samples,
+                    retainedUnbakedHandoffLod0SlotCount,
+                    0,
+                    0);
+        }
+
+        LodIntegritySummary withSentinelCounts(int slotCount, int quadCount) {
+            return new LodIntegritySummary(
+                    maxAllowedLod,
+                    disallowedLodSlotCount,
+                    disallowedLodPixelCount,
+                    outsideRdStaleLod0SlotCount,
+                    outsideRdStaleLod0PixelCount,
+                    mixedLodColumnCount,
+                    lodRingMismatchSlotCount,
+                    insideRdEvictedSectionCount,
+                    samples,
+                    retainedUnbakedHandoffLod0SlotCount,
+                    slotCount,
+                    quadCount);
         }
 
         public boolean isClean() {
@@ -1174,6 +1221,14 @@ public final class FrameVramAuditAnalyzer {
                         input.detectUnbakedMoats() || input.activeFlightHandoff(),
                         input.columns());
 
+        SentinelMaterialQuadAuditor.Result sentinel =
+                SentinelMaterialQuadAuditor.audit(
+                        snap.extraSlices(), metasBytes, metaSlotCount, dormantHidden);
+        if (sentinel.slotCount() > 0 || sentinel.quadCount() > 0) {
+            lodIntegrity =
+                    lodIntegrity.withSentinelCounts(sentinel.slotCount(), sentinel.quadCount());
+        }
+
         boolean passed =
                 insideRdMacroPixelCount == 0
                         && blackSections.isEmpty()
@@ -1181,7 +1236,9 @@ public final class FrameVramAuditAnalyzer {
                         && holeScan.seamMoatPixels() == 0
                         && band.insideRdVramMacroColumns() == 0
                         && band.missingColumns() == 0
-                        && lodIntegrity.isClean();
+                        && lodIntegrity.isClean()
+                        && sentinel.slotCount() == 0
+                        && sentinel.quadCount() == 0;
 
         return new AuditReport(
                 passed,

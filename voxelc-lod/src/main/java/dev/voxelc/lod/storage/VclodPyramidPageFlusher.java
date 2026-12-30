@@ -58,7 +58,12 @@ final class VclodPyramidPageFlusher {
             List<VclodPyramidDiskStore.PreEncodedPage> pages,
             int[] nonEmptyNyMasksByLod,
             int validLodBits,
-            int rejectedQuadMask) {}
+            int rejectedQuadMask,
+            long[] mergedLod1ColMasks,
+            int knownLod1ColMaskBits) {
+        static final PreEncodeBatch EMPTY =
+                new PreEncodeBatch(List.of(), new int[0], 0, 0, null, 0);
+    }
 
     private final long flushAgeNanos;
     private final int flushThresholdBytes;
@@ -78,6 +83,7 @@ final class VclodPyramidPageFlusher {
     private volatile int camChunkZ;
     private volatile int liveRenderDistanceChunks = -1;
     private volatile long lastCompactionNanos = System.nanoTime();
+    private volatile long latestAsyncSweepNowNanos = Long.MIN_VALUE;
 
     VclodPyramidPageFlusher(
             long flushAgeNanos,
@@ -335,18 +341,61 @@ final class VclodPyramidPageFlusher {
                 || closing.get()) {
             return 0;
         }
+        latestAsyncSweepNowNanos = Math.max(latestAsyncSweepNowNanos, nowNanos);
         int scheduled = 0;
         for (PyramidPageRecord page : scope.dirtyPages.values()) {
             if (scheduled >= maxPages || closing.get()) {
                 break;
             }
-            if (!page.flushInFlight.get()
-                    && isPageDue(scope, page, nowNanos, asyncPartialQuietSettleNanos)
-                    && schedulePageParallelEncodeAndWrite(scope, page, false)) {
-                scheduled++;
+            if (page.flushInFlight.get()) {
+                continue;
+            }
+            if (isPageDue(scope, page, nowNanos, asyncPartialQuietSettleNanos)) {
+                if (schedulePageParallelEncodeAndWrite(scope, page, false)) {
+                    scheduled++;
+                }
+            } else if (page.hasUnprovenWarmDirtyQuadrant()) {
+                scheduleUnprovenWarmProbe(scope, page, nowNanos, asyncPartialQuietSettleNanos);
             }
         }
         return scheduled;
+    }
+
+    private void scheduleUnprovenWarmProbe(
+            VclodRegionScopeState scope,
+            PyramidPageRecord page,
+            long nowNanos,
+            long asyncPartialQuietSettleNanos) {
+        if (!page.lod1LoadQueued.compareAndSet(false, true)) {
+            return;
+        }
+        pendingAsyncLoads.incrementAndGet();
+        boolean submitted =
+                ioWorker.submitLoad(() -> {
+                    try {
+                        if (closing.get()) {
+                            return;
+                        }
+                        pageDecoder.loadPageIntoRam(scope, page, false);
+                        if (!closing.get()
+                                && page.hasCoarsenBlockingDirty()
+                                && !page.flushInFlight.get()
+                                && isPageDue(
+                                        scope,
+                                        page,
+                                        Math.max(nowNanos, latestAsyncSweepNowNanos),
+                                        asyncPartialQuietSettleNanos)) {
+                            schedulePageParallelEncodeAndWrite(scope, page, false);
+                        }
+                    } finally {
+                        page.lod1LoadQueued.set(false);
+                        pendingAsyncLoads.decrementAndGet();
+                    }
+                });
+        if (!submitted) {
+            page.lod1LoadQueued.set(false);
+            pendingAsyncLoads.decrementAndGet();
+        }
     }
 
     /**
@@ -510,11 +559,13 @@ final class VclodPyramidPageFlusher {
             @SuppressWarnings("unchecked")
             List<VclodV5Codec.PageNodeEntry>[] resolvedQuads =
                     new List[PyramidPageRecord.QUADRANT_COUNT];
+            long[] mergedLod1ColMasks = new long[PyramidPageRecord.QUADRANT_COUNT];
+            int knownLod1ColMaskBits = 0;
             int rejectedQuadMask = 0;
             boolean anyValidQuad = false;
             for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
                 if (closing.get()) {
-                    return new PreEncodeBatch(List.of(), nyMasks, 0, 0);
+                    return PreEncodeBatch.EMPTY;
                 }
                 if ((snap.dirtyQuadrantMask() & (1 << q)) == 0 || deltaByQuad[q].isEmpty()) {
                     continue;
@@ -525,7 +576,7 @@ final class VclodPyramidPageFlusher {
                         resolveQuadrantLod1ForFlush(
                                 store, scope, page.quadrant(q), rx, rz, deltaByQuad[q]);
                 if (closing.get()) {
-                    return new PreEncodeBatch(List.of(), nyMasks, 0, 0);
+                    return PreEncodeBatch.EMPTY;
                 }
                 if (VclodPaletteIntegrityGuard.isAllSentinelVoxelPage(qMerged, scope.keyLookup)) {
                     rejectedQuadMask |= (1 << q);
@@ -533,23 +584,13 @@ final class VclodPyramidPageFlusher {
                 }
                 anyValidQuad = true;
                 resolvedQuads[q] = qMerged;
-                if (qMerged.isEmpty()) {
-                    if (store.hasPage(1, rx, rz)) {
-                        VclodPyramidDiskStore.PreEncodedPage emptyQ =
-                                store.preEncodePage(1, rx, rz, List.of(), scope.keyLookup);
-                        if (emptyQ != null) {
-                            out.add(emptyQ);
-                        }
-                    }
-                } else {
+                mergedLod1ColMasks[q] = PyramidPageRecord.computeLod1ColMask(qMerged);
+                knownLod1ColMaskBits |= (1 << q);
+                if (!qMerged.isEmpty() || store.hasPage(1, rx, rz)) {
+                    List<VclodV5Codec.PageBeacon> qBeacons =
+                            qMerged.isEmpty() ? List.of() : page.collectQuadrantBeacons(rx, rz);
                     VclodPyramidDiskStore.PreEncodedPage encodedQ =
-                            store.preEncodePage(
-                                    1,
-                                    rx,
-                                    rz,
-                                    qMerged,
-                                    page.collectQuadrantBeacons(rx, rz),
-                                    scope.keyLookup);
+                            store.preEncodePage(1, rx, rz, qMerged, qBeacons, scope.keyLookup);
                     if (encodedQ != null) {
                         out.add(encodedQ);
                     }
@@ -581,14 +622,20 @@ final class VclodPyramidPageFlusher {
                             validBits);
                 }
             }
-            return new PreEncodeBatch(out, nyMasks, validBits[0], rejectedQuadMask);
+            return new PreEncodeBatch(
+                    out,
+                    nyMasks,
+                    validBits[0],
+                    rejectedQuadMask,
+                    mergedLod1ColMasks,
+                    knownLod1ColMaskBits);
         }
         List<VclodPyramidDiskStore.PreEncodedPage> out = new ArrayList<>(3);
         boolean anyRejected = false;
         boolean anyValid = false;
         for (int lod = 2; lod <= 4; lod++) {
             if (closing.get()) {
-                return new PreEncodeBatch(List.of(), nyMasks, 0, 0);
+                return PreEncodeBatch.EMPTY;
             }
             if ((snap.dirtyLodMask() & (1 << lod)) == 0
                     || byLod[lod] == null
@@ -615,7 +662,7 @@ final class VclodPyramidPageFlusher {
             discardRejectedQuadrants(scope, page, snap, snap.dirtyQuadrantMask());
             return null;
         }
-        return new PreEncodeBatch(out, nyMasks, validBits[0], 0);
+        return new PreEncodeBatch(out, nyMasks, validBits[0], 0, null, 0);
     }
 
     private void rollUpParentPages(
@@ -697,6 +744,8 @@ final class VclodPyramidPageFlusher {
                 page,
                 snap,
                 batch.rejectedQuadMask(),
+                batch.mergedLod1ColMasks(),
+                batch.knownLod1ColMaskBits(),
                 store.totalPagesWritten() - writesBefore,
                 store.totalPagesSkippedUnchanged() - skippedBefore,
                 store.totalBytesWritten() - bytesBefore,
@@ -865,7 +914,8 @@ final class VclodPyramidPageFlusher {
                 long writesBefore = store.totalPagesWritten();
                 long skippedBefore = store.totalPagesSkippedUnchanged();
                 long bytesBefore = store.totalBytesWritten();
-                int[] rejectedQuadMaskOut = {0};
+                int[] flushMetaOut = new int[2];
+                long[] mergedLod1ColMasks = new long[PyramidPageRecord.QUADRANT_COUNT];
                 if (!writeSnapshotToStore(
                         scope,
                         store,
@@ -873,7 +923,8 @@ final class VclodPyramidPageFlusher {
                         snap,
                         lod1OnlyExitMode,
                         deadlineNanos,
-                        rejectedQuadMaskOut)) {
+                        flushMetaOut,
+                        mergedLod1ColMasks)) {
                     long partialWrites = store.totalPagesWritten() - writesBefore;
                     long partialBytes = store.totalBytesWritten() - bytesBefore;
                     if (partialWrites > 0L) {
@@ -888,7 +939,9 @@ final class VclodPyramidPageFlusher {
                         store,
                         page,
                         snap,
-                        rejectedQuadMaskOut[0],
+                        flushMetaOut[0],
+                        mergedLod1ColMasks,
+                        flushMetaOut[1],
                         store.totalPagesWritten() - writesBefore,
                         store.totalPagesSkippedUnchanged() - skippedBefore,
                         store.totalBytesWritten() - bytesBefore,
@@ -906,30 +959,24 @@ final class VclodPyramidPageFlusher {
     }
 
     private boolean isDirtyQuadrantsOutsideRdPlus2(PyramidPageRecord page) {
-        int liveRd = this.liveRenderDistanceChunks;
-        if (liveRd < 0) {
+        if (this.liveRenderDistanceChunks < 0) {
             return false;
         }
-        int camCx = this.camChunkX;
-        int camCz = this.camChunkZ;
         synchronized (page.stateLock) {
             int mask = page.dirtyQuadrantMask;
             if (mask == 0) {
-                return isPageQuiescentOutsideRdPlus2(page.pageX, page.pageZ);
+                return isBoxOutsideRdPlus2(
+                        page.pageX << 4, page.pageZ << 4, VclodV5Codec.PAGE_SIZE_CHUNKS - 1);
             }
             for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
                 if ((mask & (1 << q)) == 0) {
                     continue;
                 }
-                int rx = (page.pageX << 1) + (q & 1);
-                int rz = (page.pageZ << 1) + ((q >>> 1) & 1);
-                int minCx = rx << VclodRegionDiskCache.REGION_SHIFT;
-                int maxCx = minCx + VclodRegionDiskCache.REGION_SIZE_CHUNKS - 1;
-                int minCz = rz << VclodRegionDiskCache.REGION_SHIFT;
-                int maxCz = minCz + VclodRegionDiskCache.REGION_SIZE_CHUNKS - 1;
-                int dx = camCx < minCx ? (minCx - camCx) : (camCx > maxCx ? (camCx - maxCx) : 0);
-                int dz = camCz < minCz ? (minCz - camCz) : (camCz > maxCz ? (camCz - maxCz) : 0);
-                if (Math.max(dx, dz) <= (liveRd + 2)) {
+                int minCx = ((page.pageX << 1) + (q & 1)) << VclodRegionDiskCache.REGION_SHIFT;
+                int minCz =
+                        ((page.pageZ << 1) + ((q >>> 1) & 1)) << VclodRegionDiskCache.REGION_SHIFT;
+                if (!isBoxOutsideRdPlus2(
+                        minCx, minCz, VclodRegionDiskCache.REGION_SIZE_CHUNKS - 1)) {
                     return false;
                 }
             }
@@ -937,20 +984,10 @@ final class VclodPyramidPageFlusher {
         }
     }
 
-    private boolean isPageQuiescentOutsideRdPlus2(int pageX, int pageZ) {
-        int liveRd = this.liveRenderDistanceChunks;
-        if (liveRd < 0) {
-            return false;
-        }
-        int camCx = this.camChunkX;
-        int camCz = this.camChunkZ;
-        int minCx = pageX << 4;
-        int maxCx = minCx + VclodV5Codec.PAGE_SIZE_CHUNKS - 1;
-        int minCz = pageZ << 4;
-        int maxCz = minCz + VclodV5Codec.PAGE_SIZE_CHUNKS - 1;
-        int dx = camCx < minCx ? (minCx - camCx) : (camCx > maxCx ? (camCx - maxCx) : 0);
-        int dz = camCz < minCz ? (minCz - camCz) : (camCz > maxCz ? (camCz - maxCz) : 0);
-        return Math.max(dx, dz) > (liveRd + 2);
+    private boolean isBoxOutsideRdPlus2(int minCx, int minCz, int span) {
+        int dx = camChunkX < minCx ? minCx - camChunkX : Math.max(0, camChunkX - (minCx + span));
+        int dz = camChunkZ < minCz ? minCz - camChunkZ : Math.max(0, camChunkZ - (minCz + span));
+        return Math.max(dx, dz) > liveRenderDistanceChunks + 2;
     }
 
     static boolean isCleanWarmColumnUnchanged(
@@ -996,19 +1033,11 @@ final class VclodPyramidPageFlusher {
                 totalDirtyBytes += qd.estimatedDirtyBytes;
             }
         }
-        if (hasUnpersistedNewData) {
-            return false;
-        }
-        boolean pagePersisted = anyPreExisting || page.hasAnyPersistedPage();
-        if (!pagePersisted) {
+        if (hasUnpersistedNewData || (!anyPreExisting && !page.hasAnyPersistedPage())) {
             return false;
         }
         maxPrevDiskBytes = resolveExistingDiskBytes(scope, page, maxPrevDiskBytes);
-        // totalDirtyBytes is uncompressed raw bytes while maxPrevDiskBytes is LZ4-compressed on
-        // disk (~3-4x smaller).
-        // Match LIVE_WARM_DEFER_MIN_DISK_BYTES (24 KiB) so 24..64 KiB warm pages deferred during
-        // live flight
-        // are not dumped synchronously during world unload / close().
+        // Match LIVE_WARM_DEFER_MIN_DISK_BYTES (24 KiB) so deferred warm pages skip sync close.
         long minWarmDirty = Math.max(WARM_CLOSE_DEFER_MIN_DISK_BYTES, maxPrevDiskBytes * 3L);
         return maxPrevDiskBytes >= LIVE_WARM_DEFER_MIN_DISK_BYTES && totalDirtyBytes < minWarmDirty;
     }
@@ -1117,24 +1146,16 @@ final class VclodPyramidPageFlusher {
                                 || hasUnpersistedNewData
                                 || totalDirtyBytes >= minWarmDirty
                                 || warmSmallArchiveOutsideRd);
-        // During live flight, defer small passive/ambient rewrites on warm pre-existing pages (>=
-        // 24 KiB compressed),
-        // while draining genuinely new quadrants/columns or heavily mutated in-RD pages in 1.5-4 s
-        // so they persist
-        // and roll up into LOD 2..4 promptly rather than freezing for 180s or piling up until
-        // close().
+        // Defer small warm rewrites (>= 24 KiB) while draining new frontiers/expansions promptly.
         boolean virginFrontierPage = !pagePersisted || hasUnpersistedNewData;
         boolean persistedInRdExpanding =
                 pagePersisted && hasUnpersistedNewData && !dirtyOutsideRd && !page.hasSyncEdit;
-        // Geometric-doubling amortized write-amp bound: bulk hole/frontier expansion flushes within
-        // 2.5s..8s
-        // (<= 2x write-amp), while small trickles on an already-large warm in-RD page coalesce for
-        // 8s quiet
-        // (or flush after quiet settle once leaving RD+2 or on close()) instead of O(N^2) repeated
-        // RMW rewrites.
+        // Geometric-doubling amortized write-amp bound for in-RD hole/frontier expansion.
         boolean geometricGrowthMet = totalDirtyBytes >= Math.max(128L * 1024L, maxPrevDiskBytes);
         long inRdExpandingQuietAge = geometricGrowthMet ? 2_500_000_000L : 8_000_000_000L;
         long inRdExpandingMaxAge = geometricGrowthMet ? 8_000_000_000L : 30_000_000_000L;
+        long virginQuietAge =
+                Math.min(flushAgeNanos, Math.max(asyncPartialQuietSettleNanos, 1_500_000_000L));
         boolean inRdAsyncQuietSettled =
                 liveAsyncMode
                         && liveRenderDistanceChunks >= 0
@@ -1149,11 +1170,7 @@ final class VclodPyramidPageFlusher {
                                 >= (persistedInRdExpanding
                                         ? inRdExpandingQuietAge
                                         : (virginFrontierPage
-                                                ? Math.min(
-                                                        flushAgeNanos,
-                                                        Math.max(
-                                                                asyncPartialQuietSettleNanos,
-                                                                1_500_000_000L))
+                                                ? virginQuietAge
                                                 : Math.max(
                                                         flushAgeNanos,
                                                         asyncPartialQuietSettleNanos * 2L)));
@@ -1164,9 +1181,7 @@ final class VclodPyramidPageFlusher {
                     persistedInRdExpanding
                             ? inRdExpandingQuietAge
                             : ((liveAsyncMode && virginFrontierPage)
-                                    ? Math.min(
-                                            flushAgeNanos,
-                                            Math.max(asyncPartialQuietSettleNanos, 1_500_000_000L))
+                                    ? virginQuietAge
                                     : flushAgeNanos);
             long maxAgeNanos =
                     holdInRdLonger
@@ -1204,7 +1219,8 @@ final class VclodPyramidPageFlusher {
             FlushSnapshot snap,
             boolean lod1OnlyExitMode,
             long deadlineNanos,
-            int[] outRejectedQuadMask) {
+            int[] outFlushMeta,
+            long[] outMergedLod1ColMasks) {
         List<VclodV5Codec.PageNodeEntry>[] byLod = partitionSnapshotByLod(snap.entries());
         try {
             boolean flushedLod1 =
@@ -1218,6 +1234,7 @@ final class VclodPyramidPageFlusher {
                 List<VclodV5Codec.PageNodeEntry>[] resolvedQuads =
                         new List[PyramidPageRecord.QUADRANT_COUNT];
                 int rejectedQuadMask = 0;
+                int knownLod1ColMaskBits = 0;
                 boolean anyValidQuad = false;
                 for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
                     if ((snap.dirtyQuadrantMask() & (1 << q)) == 0 || deltaByQuad[q].isEmpty()) {
@@ -1241,20 +1258,17 @@ final class VclodPyramidPageFlusher {
                     }
                     anyValidQuad = true;
                     resolvedQuads[q] = qMerged;
-                    if (qMerged.isEmpty()) {
-                        if (store.hasPage(1, rx, rz)) {
-                            store.writeLod1QuadrantUnbounded(rx, rz, List.of(), scope.keyLookup);
-                        }
-                    } else {
+                    outMergedLod1ColMasks[q] = PyramidPageRecord.computeLod1ColMask(qMerged);
+                    knownLod1ColMaskBits |= (1 << q);
+                    if (!qMerged.isEmpty() || store.hasPage(1, rx, rz)) {
+                        List<VclodV5Codec.PageBeacon> qBeacons =
+                                qMerged.isEmpty() ? List.of() : page.collectQuadrantBeacons(rx, rz);
                         store.writeLod1QuadrantUnbounded(
-                                rx,
-                                rz,
-                                qMerged,
-                                page.collectQuadrantBeacons(rx, rz),
-                                scope.keyLookup);
+                                rx, rz, qMerged, qBeacons, scope.keyLookup);
                     }
                 }
-                outRejectedQuadMask[0] = rejectedQuadMask;
+                outFlushMeta[0] = rejectedQuadMask;
+                outFlushMeta[1] = knownLod1ColMaskBits;
                 if (!anyValidQuad && rejectedQuadMask != 0) {
                     discardRejectedQuadrants(scope, page, snap, rejectedQuadMask);
                     return false;
@@ -1640,6 +1654,8 @@ final class VclodPyramidPageFlusher {
             PyramidPageRecord page,
             FlushSnapshot snap,
             int rejectedQuadMask,
+            long[] mergedLod1ColMasks,
+            int knownLod1ColMaskBits,
             long writesDelta,
             long skippedDelta,
             long bytesDelta,
@@ -1655,6 +1671,12 @@ final class VclodPyramidPageFlusher {
                 }
             }
         }
+        if (writesDelta > 0L) {
+            totalDiskWrites.incrementAndGet();
+            totalBytesWritten.addAndGet(bytesDelta);
+        } else if (skippedDelta > 0L) {
+            skippedUnchangedWrites.incrementAndGet();
+        }
         int remainingDirtyQuads =
                 page.commitFlush(
                         snap,
@@ -1662,17 +1684,15 @@ final class VclodPyramidPageFlusher {
                         rejectedQuadMask,
                         writesDelta,
                         bytesDelta,
-                        rollupComplete);
+                        rollupComplete,
+                        mergedLod1ColMasks,
+                        knownLod1ColMaskBits);
         if (remainingDirtyQuads == 0) {
             scope.dirtyPages.remove(page.pageCoordKey, page);
         }
         if (writesDelta > 0L) {
-            totalDiskWrites.incrementAndGet();
-            totalBytesWritten.addAndGet(bytesDelta);
             pyramidDataGeneration.incrementAndGet();
             eventQueue.recordPyramidPageUpdated(page.pageCoordKey);
-        } else if (skippedDelta > 0L) {
-            skippedUnchangedWrites.incrementAndGet();
         }
     }
 }

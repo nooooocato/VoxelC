@@ -2005,12 +2005,12 @@ final class VclodV5CodecTest {
     @Test
     void geometryEpoch5DeltaXzYQuantizationRoundTripsAndStripsTierBits() {
         assertEquals(
-                13,
+                14,
                 VclodV5Codec.CURRENT_GEOMETRY_EPOCH,
-                "Epoch-13 L2-L4 log_top cross-section normalization + ROLE_VERTICAL_LOG must bump CURRENT_GEOMETRY_EPOCH to 13");
+                "Epoch-14 canonical Block-ID MaterialKey must bump CURRENT_GEOMETRY_EPOCH to 14");
         ByteBuffer legacyHdr =
                 ByteBuffer.allocate(VclodV5Codec.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
-        VclodV5Codec.writeHeader(legacyHdr, 0, 12, 0x1111L, 1, 64, 0x2222);
+        VclodV5Codec.writeHeader(legacyHdr, 0, 13, 0x1111L, 1, 64, 0x2222);
         assertEquals(
                 VclodV5Codec.HeaderStatus.HARD_DROP_GEOMETRY_EPOCH,
                 VclodV5Codec.parseAndValidateHeader(

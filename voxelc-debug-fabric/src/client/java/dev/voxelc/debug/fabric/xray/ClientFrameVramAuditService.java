@@ -10,6 +10,7 @@ import com.google.gson.JsonObject;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.adapter.render.FrameContext;
+import dev.voxelc.adapter.render.GpuRenderSession;
 import dev.voxelc.adapter.render.RetainedLod0HandoffTracker;
 import dev.voxelc.adapter.world.CowSectionStreamDriver;
 import dev.voxelc.core.layout.FrameUniformsLayout;
@@ -23,7 +24,9 @@ import dev.voxelc.lod.LodParameterSolver;
 import dev.voxelc.lod.VclodCodec;
 import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.QuadData;
 import dev.voxelc.schema.layout.SectionMetaLayout;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
@@ -54,6 +57,12 @@ import net.minecraft.world.level.lighting.LevelLightEngine;
 public final class ClientFrameVramAuditService {
 
     private static final int MAX_ACTIVE_TRAIL_COLUMNS = 8_192;
+    private static final int MAX_SENTINEL_AUDIT_SLOTS = 64;
+    private static final int MAX_SENTINEL_QUADS_PER_SLOT = 16;
+    private static final int SENTINEL_LOD_BAND_COUNT = 4;
+
+    private record PreparedAuditCapture(
+            int maxSlots, List<CaptureRequest.BufferSliceSpec> slices) {}
 
     private final ClientFramePipeline framePipeline;
     private final Supplier<FrameCaptureCoordinator> coordinatorSupplier;
@@ -106,33 +115,22 @@ public final class ClientFrameVramAuditService {
         final boolean activeFlightHandoff =
                 optionalBoolean(req, "activeFlightHandoff") || checkUnbakedMoats;
 
-        return runOnRenderThreadAsync(() ->
-                        Math.clamp(
-                                Math.max(1, framePipeline.gpuSession().maxResidentSections()),
-                                1,
-                                PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS))
-                .thenCompose(maxSlots -> {
+        return runOnRenderThreadAsync(
+                        () -> {
+                            GpuRenderSession gpuSession = framePipeline.gpuSession();
+                            int maxSlots =
+                                    Math.clamp(
+                                            Math.max(1, gpuSession.maxResidentSections()),
+                                            1,
+                                            PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS);
+                            return new PreparedAuditCapture(
+                                    maxSlots, buildAuditBufferSlices(gpuSession, maxSlots));
+                        })
+                .thenCompose(prepared -> {
+                    int maxSlots = prepared.maxSlots();
                     CaptureRequest capReq =
                             CaptureRequest.stageStripWithSlices(
-                                    safeLabel,
-                                    false,
-                                    List.of(
-                                            new CaptureRequest.BufferSliceSpec(
-                                                    FrameVramAuditAnalyzer.SLICE_U_FRAME,
-                                                    EngineGraphResource.U_FRAME,
-                                                    0L,
-                                                    FrameUniformsLayout.BYTE_SIZE),
-                                            new CaptureRequest.BufferSliceSpec(
-                                                    FrameVramAuditAnalyzer.SLICE_SECTION_ORDER,
-                                                    EngineGraphResource.SECTION_ORDER,
-                                                    0L,
-                                                    (long) maxSlots * 4L),
-                                            new CaptureRequest.BufferSliceSpec(
-                                                    FrameVramAuditAnalyzer.SLICE_SECTION_METAS,
-                                                    EngineGraphResource.SECTION_METAS,
-                                                    0L,
-                                                    (long) maxSlots
-                                                            * SectionMetaLayout.BYTE_SIZE)));
+                                    safeLabel, false, prepared.slices());
 
                     AtomicReference<WorldAuditMeta> boundMeta = new AtomicReference<>();
                     FrameContext preFc = framePipeline.frameContext();
@@ -203,6 +201,92 @@ public final class ClientFrameVramAuditService {
                                             () -> formatJson(report, buildDefectDetails(report))));
                 })
                 .exceptionally(ex -> errorJson("FRAME_AUDIT_FAILED", unwrapMessage(ex)));
+    }
+
+    private static List<CaptureRequest.BufferSliceSpec> buildAuditBufferSlices(
+            GpuRenderSession gpuSession, int maxSlots) {
+        List<CaptureRequest.BufferSliceSpec> slices = new ArrayList<>(3 + MAX_SENTINEL_AUDIT_SLOTS);
+        slices.add(
+                new CaptureRequest.BufferSliceSpec(
+                        FrameVramAuditAnalyzer.SLICE_U_FRAME,
+                        EngineGraphResource.U_FRAME,
+                        0L,
+                        FrameUniformsLayout.BYTE_SIZE));
+        slices.add(
+                new CaptureRequest.BufferSliceSpec(
+                        FrameVramAuditAnalyzer.SLICE_SECTION_ORDER,
+                        EngineGraphResource.SECTION_ORDER,
+                        0L,
+                        (long) maxSlots * 4L));
+        slices.add(
+                new CaptureRequest.BufferSliceSpec(
+                        FrameVramAuditAnalyzer.SLICE_SECTION_METAS,
+                        EngineGraphResource.SECTION_METAS,
+                        0L,
+                        (long) maxSlots * SectionMetaLayout.BYTE_SIZE));
+
+        IntArrayList[] byLod = new IntArrayList[SENTINEL_LOD_BAND_COUNT];
+        for (int b = 0; b < SENTINEL_LOD_BAND_COUNT; b++) {
+            byLod[b] = new IntArrayList(32);
+        }
+        for (int s = 0; s < maxSlots; s++) {
+            if (!gpuSession.isSlotActive(s) || gpuSession.isSlotHidden(s)) {
+                continue;
+            }
+            SectionMetaLayout.SectionMeta sm = gpuSession.sectionMetaAtSlot(s);
+            if (sm == null || sm.voxelQuadCount() <= 0) {
+                continue;
+            }
+            int flags = sm.lodAndFlags();
+            if ((flags & SectionMetaLayout.FLAG_ACTIVE) == 0) {
+                continue;
+            }
+            int lod = SectionMetaLayout.unpackLod(flags);
+            if (lod >= 1) {
+                byLod[Math.clamp(lod - 1, 0, SENTINEL_LOD_BAND_COUNT - 1)].add(s);
+            }
+        }
+        int[] take = new int[SENTINEL_LOD_BAND_COUNT];
+        int remaining = MAX_SENTINEL_AUDIT_SLOTS;
+        while (remaining > 0) {
+            boolean progressed = false;
+            for (int b = 0; b < SENTINEL_LOD_BAND_COUNT && remaining > 0; b++) {
+                if (take[b] < byLod[b].size()) {
+                    take[b]++;
+                    remaining--;
+                    progressed = true;
+                }
+            }
+            if (!progressed) {
+                break;
+            }
+        }
+        for (int b = 0; b < SENTINEL_LOD_BAND_COUNT; b++) {
+            IntArrayList band = byLod[b];
+            int count = take[b];
+            int total = band.size();
+            for (int i = 0; i < count; i++) {
+                int slot = band.getInt((int) ((long) i * total / count));
+                SectionMetaLayout.SectionMeta sm = gpuSession.sectionMetaAtSlot(slot);
+                if (sm == null || sm.voxelQuadCount() <= 0) {
+                    continue;
+                }
+                long voxelOffset = Integer.toUnsignedLong(sm.voxelQuadOffset());
+                long byteLength =
+                        (long) Math.min(MAX_SENTINEL_QUADS_PER_SLOT, sm.voxelQuadCount())
+                                * QuadData.BYTE_SIZE;
+                slices.add(
+                        new CaptureRequest.BufferSliceSpec(
+                                FrameVramAuditAnalyzer.SLICE_SENTINEL_QUAD_PREFIX
+                                        + slot
+                                        + "_"
+                                        + voxelOffset,
+                                EngineGraphResource.QUADS,
+                                voxelOffset * QuadData.BYTE_SIZE,
+                                byteLength));
+            }
+        }
+        return slices;
     }
 
     /**
@@ -876,6 +960,8 @@ public final class ClientFrameVramAuditService {
         liObj.addProperty("mixedLodColumnCount", li.mixedLodColumnCount());
         liObj.addProperty("lodRingMismatchSlotCount", li.lodRingMismatchSlotCount());
         liObj.addProperty("insideRdEvictedSectionCount", li.insideRdEvictedSectionCount());
+        liObj.addProperty("sentinelMaterialSlotCount", li.sentinelMaterialSlotCount());
+        liObj.addProperty("sentinelMaterialQuadCount", li.sentinelMaterialQuadCount());
         liObj.add("samples", formatAnomalies(li.samples()));
         out.add("lodIntegrity", liObj);
         return out.toString();

@@ -1021,7 +1021,9 @@ final class ColdFrontierAndFlightCommand {
             int disallowedLodPx,
             int insideRdEvictedSections,
             String firstStaleSample,
-            int vanillaUnloadedOrUngeneratedCols) {
+            int vanillaUnloadedOrUngeneratedCols,
+            int sentinelMaterialSlotCount,
+            int sentinelMaterialQuadCount) {
         AuditSample(
                 boolean parsed,
                 boolean failed,
@@ -1064,12 +1066,63 @@ final class ColdFrontierAndFlightCommand {
                     disallowedLodPx,
                     insideRdEvictedSections,
                     firstStaleSample,
+                    0,
+                    0,
+                    0);
+        }
+
+        AuditSample(
+                boolean parsed,
+                boolean failed,
+                int holePx,
+                int moatPx,
+                int missingCols,
+                int inFrustumMissingCols,
+                int unbakedMoatCols,
+                int staleLod0Slots,
+                int staleLod0Px,
+                int retainedHandoffLod0Slots,
+                int mixedLodCols,
+                int ringMisSlots,
+                int insideRdMacroPx,
+                int blackSections,
+                int insideRdVramMacroCols,
+                int inFrustumInsideRdVramMacroCols,
+                int disallowedLodSlots,
+                int disallowedLodPx,
+                int insideRdEvictedSections,
+                String firstStaleSample,
+                int vanillaUnloadedOrUngeneratedCols) {
+            this(
+                    parsed,
+                    failed,
+                    holePx,
+                    moatPx,
+                    missingCols,
+                    inFrustumMissingCols,
+                    unbakedMoatCols,
+                    staleLod0Slots,
+                    staleLod0Px,
+                    retainedHandoffLod0Slots,
+                    mixedLodCols,
+                    ringMisSlots,
+                    insideRdMacroPx,
+                    blackSections,
+                    insideRdVramMacroCols,
+                    inFrustumInsideRdVramMacroCols,
+                    disallowedLodSlots,
+                    disallowedLodPx,
+                    insideRdEvictedSections,
+                    firstStaleSample,
+                    vanillaUnloadedOrUngeneratedCols,
+                    0,
                     0);
         }
 
         static final AuditSample UNPARSED =
                 new AuditSample(
-                        false, true, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "", 0);
+                        false, true, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "", 0, 0,
+                        0);
     }
 
     private static AuditSample parseAuditResponse(HttpResponse<String> httpResp) {
@@ -1131,6 +1184,10 @@ final class ColdFrontierAndFlightCommand {
                 Math.max(0, VoxelCDebugCli.extractInt(body, "disallowedLodPixelCount", 0));
         int insideRdEvictedSections =
                 Math.max(0, VoxelCDebugCli.extractInt(body, "insideRdEvictedSectionCount", 0));
+        int sentinelMaterialSlots =
+                Math.max(0, VoxelCDebugCli.extractInt(body, "sentinelMaterialSlotCount", 0));
+        int sentinelMaterialQuads =
+                Math.max(0, VoxelCDebugCli.extractInt(body, "sentinelMaterialQuadCount", 0));
         boolean rawPassed = CliSupport.extractBool(body, "passed", true);
         boolean hardOtherDefects =
                 insideRdMacroPx > 0
@@ -1140,7 +1197,9 @@ final class ColdFrontierAndFlightCommand {
                         || staleLod0Slots > 0
                         || staleLod0Px > 0
                         || mixedLodCols > 0
-                        || insideRdEvictedSections > 0;
+                        || insideRdEvictedSections > 0
+                        || sentinelMaterialSlots > 0
+                        || sentinelMaterialQuads > 0;
         boolean failed;
         if (inFlightAllowRearMissingCols) {
             boolean ringExceeded = ringMisSlots > COLD_IN_FLIGHT_MAX_RING_MISMATCH_SLOTS;
@@ -1190,7 +1249,9 @@ final class ColdFrontierAndFlightCommand {
                 disallowedLodPx,
                 insideRdEvictedSections,
                 firstStaleSample,
-                vanillaUnloadedCols);
+                vanillaUnloadedCols,
+                sentinelMaterialSlots,
+                sentinelMaterialQuads);
     }
 
     @SuppressWarnings("unchecked")

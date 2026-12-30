@@ -466,6 +466,14 @@ final class FreeCamExplorerCommand {
             if (audit.insideRdEvictedSections() > 0) {
                 reasons.add("insideRdEvictedSections=" + audit.insideRdEvictedSections());
             }
+            if (audit.sentinelMaterialSlotCount() > 0 || audit.sentinelMaterialQuadCount() > 0) {
+                reasons.add(
+                        "sentinelMaterialSlots="
+                                + audit.sentinelMaterialSlotCount()
+                                + "(quads="
+                                + audit.sentinelMaterialQuadCount()
+                                + ")");
+            }
             boolean onlyTransientLag =
                     frozenInstant
                             && (audit.ringMisSlots() > 0

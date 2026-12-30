@@ -77,6 +77,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     private final VclodAsyncIoWorker ioWorker = new VclodAsyncIoWorker();
     private final AtomicBoolean closing = new AtomicBoolean(false);
     private final AtomicBoolean dueSweepQueued = new AtomicBoolean(false);
+    private final AtomicLong pendingDueSweepNowNanos = new AtomicLong(Long.MIN_VALUE);
     private final AtomicLong pyramidDataGeneration = new AtomicLong();
     private final AtomicLong ramLoadGeneration = new AtomicLong();
     private final AtomicLong materialUvEpoch = new AtomicLong(1L);
@@ -1577,49 +1578,61 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         if (!scope.isPaletteAdapterPermitted()) {
             return;
         }
-        boolean hasDirty = !scope.dirtyPages.isEmpty();
-        boolean inboxPollDue =
-                !closing.get()
-                        && (lastInboxPollNanos == 0L
-                                || (nowNanos - lastInboxPollNanos) >= INBOX_POLL_INTERVAL_NANOS);
-        if ((!hasDirty && !inboxPollDue) || !dueSweepQueued.compareAndSet(false, true)) {
+        boolean inboxPollDue = isInboxPollDue(nowNanos);
+        if (scope.dirtyPages.isEmpty() && !inboxPollDue) {
+            return;
+        }
+        pendingDueSweepNowNanos.accumulateAndGet(nowNanos, Math::max);
+        if (!dueSweepQueued.compareAndSet(false, true)) {
             return;
         }
         if (!ioWorker.submitFlush(
                 () -> {
+                    long sweepNow =
+                            Math.max(nowNanos, pendingDueSweepNowNanos.getAndSet(Long.MIN_VALUE));
                     boolean rescheduleContinuation = false;
                     try {
-                        if (hasDirty) {
+                        if (!scope.dirtyPages.isEmpty()) {
                             int scheduled =
                                     pageFlusher.scheduleDuePagesParallel(
                                             scope,
-                                            nowNanos,
+                                            sweepNow,
                                             4,
                                             ASYNC_PARTIAL_PAGE_QUIET_SETTLE_NANOS);
                             if (!closing.get() && scheduled > 0) {
                                 pageFlusher.tryCompactIfDueOnIoThread(
-                                        scope.pyramidStore, nowNanos, false);
+                                        scope.pyramidStore, sweepNow, false);
                                 if (pageFlusher.hasAnyDuePage(
-                                        scope, nowNanos, ASYNC_PARTIAL_PAGE_QUIET_SETTLE_NANOS)) {
+                                        scope, sweepNow, ASYNC_PARTIAL_PAGE_QUIET_SETTLE_NANOS)) {
                                     rescheduleContinuation = true;
                                 }
                             }
                         }
-                        if (inboxPollDue && !closing.get() && pendingAsyncLoads.get() == 0) {
-                            lastInboxPollNanos = nowNanos;
+                        if (isInboxPollDue(sweepNow) && pendingAsyncLoads.get() == 0) {
+                            lastInboxPollNanos = sweepNow;
                             adoptInboxForScopeOnIoThread(scope, 16);
                             pageFlusher.tryCompactIfDueOnIoThread(
-                                    scope.pyramidStore, nowNanos, true);
+                                    scope.pyramidStore, sweepNow, true);
                         }
                     } finally {
                         dueSweepQueued.set(false);
                     }
-                    if (rescheduleContinuation && !closing.get() && this.activeScope == scope) {
-                        scheduleDueFlushesAsync(nowNanos);
+                    long nextNow = pendingDueSweepNowNanos.getAndSet(Long.MIN_VALUE);
+                    if (!closing.get()
+                            && this.activeScope == scope
+                            && (nextNow != Long.MIN_VALUE || rescheduleContinuation)) {
+                        scheduleDueFlushesAsync(nextNow != Long.MIN_VALUE ? nextNow : sweepNow);
                     }
                 })) {
             dueSweepQueued.set(false);
+            pendingDueSweepNowNanos.set(Long.MIN_VALUE);
         }
+    }
+
+    private boolean isInboxPollDue(long nowNanos) {
+        return !closing.get()
+                && (lastInboxPollNanos == 0L
+                        || (nowNanos - lastInboxPollNanos) >= INBOX_POLL_INTERVAL_NANOS);
     }
 
     public void flushAllAsync() {
@@ -1709,18 +1722,12 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return ps != null ? ps.fine1mDiskLruEvictions() : 0L;
     }
 
-    /**
-     * Total super-node page evictions triggered by the RAM page/byte cache ceiling in the active
-     * scope.
-     */
+    /** Super-node page evictions triggered by the RAM cache ceiling in the active scope. */
     public long superNodeCacheEvictions() {
         return activeScope.superNodeCacheEvictions.get();
     }
 
-    /**
-     * Estimated RAM bytes currently held by cached {@code LOD 2..4} super-node pages in the active
-     * scope.
-     */
+    /** Estimated RAM bytes held by cached {@code LOD 2..4} super-node pages in the active scope. */
     public long superNodeCacheBytes() {
         return activeScope.superNodeCacheBytes.get();
     }
@@ -1730,9 +1737,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return activeScope.superNodePages.size();
     }
 
-    /**
-     * Cumulative async {@code LOD 2..4} super-node page load requests queued in the active scope.
-     */
+    /** Cumulative async {@code LOD 2..4} super-node load requests queued in the active scope. */
     public long asyncSuperNodePageLoadRequests() {
         return activeScope.superNodeAsyncLoadRequests.get();
     }

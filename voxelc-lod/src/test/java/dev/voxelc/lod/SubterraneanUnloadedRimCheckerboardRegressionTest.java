@@ -197,9 +197,9 @@ final class SubterraneanUnloadedRimCheckerboardRegressionTest {
     @Test
     void currentGeometryEpochBumpedTo11AndRejectsEpoch10() {
         assertEquals(
-                13,
+                14,
                 VclodV5Codec.CURRENT_GEOMETRY_EPOCH,
-                "CURRENT_GEOMETRY_EPOCH must bump to 13 so stale Epoch-12 log_top caches hard-drop cleanly");
+                "CURRENT_GEOMETRY_EPOCH must bump to 14 so stale Epoch-13 caches hard-drop cleanly");
         ByteBuffer hdr =
                 ByteBuffer.allocate(VclodV5Codec.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
         VclodV5Codec.writeHeader(hdr, 0, 10, 0x1234L, 1, 64, 0x5678);

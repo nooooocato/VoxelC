@@ -45,8 +45,8 @@ public final class VclodV5Codec {
     /** Binary v5 schema version. */
     public static final int FORMAT_VERSION = 5;
 
-    /** Current topology / binary geometry epoch (bump only on breaking geometry layout changes). */
-    public static final int CURRENT_GEOMETRY_EPOCH = 13;
+    /** Current topology / binary geometry epoch (Epoch 14: canonical Block-ID MaterialKey). */
+    public static final int CURRENT_GEOMETRY_EPOCH = 14;
 
     /**
      * Linear quantization step for 2 B {@code (delta_xz, delta_y)} geometric error ({@code 0.125
@@ -437,6 +437,8 @@ public final class VclodV5Codec {
         private boolean[] entryHasDelta = new boolean[256];
         private int decodedEntryCount;
         private int biomePaletteCount;
+        private int totalVoxelQuadCount;
+        private int unresolvedVoxelQuadCount;
         private final int[] beaconWorldX = new int[MAX_PAGE_BEACONS];
         private final int[] beaconWorldY = new int[MAX_PAGE_BEACONS];
         private final int[] beaconWorldZ = new int[MAX_PAGE_BEACONS];
@@ -468,6 +470,14 @@ public final class VclodV5Codec {
 
         public int biomePaletteCount() {
             return biomePaletteCount;
+        }
+
+        public int totalVoxelQuadCount() {
+            return totalVoxelQuadCount;
+        }
+
+        public int unresolvedVoxelQuadCount() {
+            return unresolvedVoxelQuadCount;
         }
 
         public ByteBuffer voxelQuadBuffer() {
@@ -667,6 +677,8 @@ public final class VclodV5Codec {
         void reset(int entryCount) {
             this.decodedEntryCount = 0;
             this.biomePaletteCount = 0;
+            this.totalVoxelQuadCount = 0;
+            this.unresolvedVoxelQuadCount = 0;
             this.decodedBeaconCount = 0;
             voxelQuadDst.clear();
             generalQuadDst.clear();
@@ -1683,6 +1695,10 @@ public final class VclodV5Codec {
                     pos += 8;
                     int palIdx = w1 & 0xFFFF;
                     int liveMat = palIdx < palCount ? dst.liveMatIds[palIdx] : 0;
+                    dst.totalVoxelQuadCount++;
+                    if (palIdx >= palCount || (palIdx > 0 && liveMat == 0)) {
+                        dst.unresolvedVoxelQuadCount++;
+                    }
                     dst.voxelQuadDst.putInt((w1 & 0xFFFF0000) | (liveMat & 0xFFFF));
                 }
 

@@ -232,9 +232,10 @@ public final class E2aLiveEvaluator {
             int zeroLightSurfaceCount,
             long durationMs,
             List<String> sampleDefects,
-            String auditError) {
+            String auditError,
+            int sentinelMaterialQuadCount) {
         public static final OfflineCacheAudit SKIPPED =
-                new OfflineCacheAudit(false, "", 0, 0, 0, 0, 0, 0L, List.of(), "");
+                new OfflineCacheAudit(false, "", 0, 0, 0, 0, 0, 0L, List.of(), "", 0);
 
         public OfflineCacheAudit(
                 boolean executed,
@@ -256,12 +257,38 @@ public final class E2aLiveEvaluator {
                     zeroLightSurfaceCount,
                     durationMs,
                     sampleDefects,
-                    "");
+                    "",
+                    0);
+        }
+
+        public OfflineCacheAudit(
+                boolean executed,
+                String cacheDir,
+                int staleEpochCount,
+                int verticalStrataBreakCount,
+                int crossLodWaterElevationStepCount,
+                int rollupOrphanCount,
+                int zeroLightSurfaceCount,
+                long durationMs,
+                List<String> sampleDefects,
+                String auditError) {
+            this(
+                    executed,
+                    cacheDir,
+                    staleEpochCount,
+                    verticalStrataBreakCount,
+                    crossLodWaterElevationStepCount,
+                    rollupOrphanCount,
+                    zeroLightSurfaceCount,
+                    durationMs,
+                    sampleDefects,
+                    auditError,
+                    0);
         }
 
         public static OfflineCacheAudit failed(String cacheDir, String error) {
             String msg = (error == null || error.isBlank()) ? "offline_audit_failed" : error.trim();
-            return new OfflineCacheAudit(true, cacheDir, 0, 0, 0, 0, 0, 0L, List.of(), msg);
+            return new OfflineCacheAudit(true, cacheDir, 0, 0, 0, 0, 0, 0L, List.of(), msg, 0);
         }
 
         public OfflineCacheAudit {
@@ -299,6 +326,8 @@ public final class E2aLiveEvaluator {
                     + samples
                     + ",\"auditError\":"
                     + quote(auditError)
+                    + ",\"sentinelMaterialQuadCount\":"
+                    + sentinelMaterialQuadCount
                     + "}";
         }
 
@@ -322,7 +351,8 @@ public final class E2aLiveEvaluator {
                     CliSupport.jsonInt(m, "zeroLightSurfaceCount", 0),
                     CliSupport.jsonLong(m, "durationMs", 0L),
                     defects,
-                    CliSupport.jsonStr(m, "auditError", ""));
+                    CliSupport.jsonStr(m, "auditError", ""),
+                    CliSupport.jsonInt(m, "sentinelMaterialQuadCount", 0));
         }
     }
 
@@ -1145,6 +1175,9 @@ public final class E2aLiveEvaluator {
         }
         if (oa.crossLodWaterElevationStepCount() > 0) {
             failed.add("offlineAuditWaterElevationStep");
+        }
+        if (oa.sentinelMaterialQuadCount() > 0) {
+            failed.add("offlineAuditSentinelMaterialQuad");
         }
     }
 

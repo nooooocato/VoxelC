@@ -3,6 +3,7 @@ package dev.voxelc.lod.storage;
 import dev.voxelc.lod.MacroVoxelDownsampler;
 import dev.voxelc.lod.PyramidPageRecord;
 import dev.voxelc.lod.VclodCodec;
+import dev.voxelc.lod.VclodPaletteIntegrityGuard;
 import dev.voxelc.lod.VclodQuadrantFraming;
 import dev.voxelc.lod.VclodV5Codec;
 import dev.voxelc.lod.VclodV5SegmentFormat;
@@ -984,18 +985,34 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             out.set(header.status(), 0, 0, 0, 0);
             return DECODE_MISS;
         }
-        if (header.isStale()) {
-            totalPagesSoftServedStale.incrementAndGet();
-        }
         ByteBuffer decompBuf = scratch.ensureDecompressedCapacity(header.rawLen());
+        return decompressAndDecodeIntoScratch(
+                recordSlice,
+                VclodV5Codec.HEADER_BYTES,
+                loc.compressedLen,
+                header,
+                decompBuf,
+                idResolver,
+                uvLookup,
+                expandGeneralQuads,
+                decoded,
+                out);
+    }
+
+    private int decompressAndDecodeIntoScratch(
+            ByteBuffer srcBuf,
+            int compOff,
+            int compressedLen,
+            VclodV5Codec.MutablePageHeader header,
+            ByteBuffer decompBuf,
+            VclodCodec.MaterialIdResolver idResolver,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            boolean expandGeneralQuads,
+            VclodV5Codec.OffHeapPageDecodeScratch decoded,
+            MutablePageLoadOutcome out) {
         int actualRaw =
                 compressor.decompress(
-                        recordSlice,
-                        VclodV5Codec.HEADER_BYTES,
-                        loc.compressedLen,
-                        decompBuf,
-                        0,
-                        header.rawLen());
+                        srcBuf, compOff, compressedLen, decompBuf, 0, header.rawLen());
         if (actualRaw != header.rawLen()) {
             out.set(VclodV5Codec.HeaderStatus.INVALID_HEADER, 0, 0, 0, 0);
             return DECODE_MISS;
@@ -1019,12 +1036,20 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             out.set(VclodV5Codec.HeaderStatus.INVALID_HEADER, 0, 0, 0, 0);
             return DECODE_REMOVE_BAD_INDEX;
         }
+        if (VclodPaletteIntegrityGuard.hasUnresolvedSentinelVoxelQuads(decoded)) {
+            totalPagesHardDropped.incrementAndGet();
+            out.set(VclodV5Codec.HeaderStatus.INVALID_HEADER, 0, 0, 0, 0);
+            return DECODE_REMOVE_BAD_INDEX;
+        }
+        if (header.isStale()) {
+            totalPagesSoftServedStale.incrementAndGet();
+        }
         out.set(
                 header.status(),
                 decoded.decodedEntryCount(),
                 decoded.voxelQuadBuffer().remaining(),
                 expandGeneralQuads ? decoded.generalQuadBuffer().remaining() : 0,
-                loc.compressedLen);
+                compressedLen);
         return DECODE_HIT;
     }
 
@@ -1093,57 +1118,30 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                     out.set(header.status(), 0, 0, 0, 0);
                     return false;
                 }
-                if (header.isStale()) {
-                    totalPagesSoftServedStale.incrementAndGet();
-                }
-
                 ensureDecompressedCapacity(header.rawLen());
                 decompressedRawScratch.clear();
-                int compOff = hdrOff + VclodV5Codec.HEADER_BYTES;
-                int actualRaw =
-                        compressor.decompress(
+                int decodeOutcome =
+                        decompressAndDecodeIntoScratch(
                                 seg.wholeView,
-                                compOff,
+                                hdrOff + VclodV5Codec.HEADER_BYTES,
                                 loc.compressedLen,
+                                header,
                                 decompressedRawScratch,
-                                0,
-                                header.rawLen());
-                if (actualRaw != header.rawLen()) {
-                    out.set(VclodV5Codec.HeaderStatus.INVALID_HEADER, 0, 0, 0, 0);
+                                idResolver,
+                                uvLookup,
+                                expandGeneralQuads,
+                                decoded,
+                                out);
+                if (decodeOutcome == DECODE_REMOVE_BAD_INDEX) {
+                    evictBadLocationLocked(pageKey, lodLevel, loc);
                     return false;
                 }
-                int actualCrc =
-                        VclodV5Codec.computeCrc32(
-                                decompressedRawScratch, 0, actualRaw, decoded.reusableCrc32());
-                if (actualCrc != header.crc32()) {
-                    evictBadLocationLocked(pageKey, lodLevel, loc);
-                    out.set(VclodV5Codec.HeaderStatus.INVALID_HEADER, 0, 0, 0, 0);
-                    return false;
-                }
-                try {
-                    VclodV5Codec.decodeRawPageIntoOffHeap(
-                            decompressedRawScratch,
-                            0,
-                            actualRaw,
-                            header.entryCount(),
-                            idResolver,
-                            uvLookup,
-                            decoded,
-                            expandGeneralQuads);
-                } catch (IllegalArgumentException _) {
-                    evictBadLocationLocked(pageKey, lodLevel, loc);
-                    out.set(VclodV5Codec.HeaderStatus.INVALID_HEADER, 0, 0, 0, 0);
+                if (decodeOutcome != DECODE_HIT) {
                     return false;
                 }
                 if (lodLevel == 1) {
                     static1mLru.touch(pageKey);
                 }
-                out.set(
-                        header.status(),
-                        decoded.decodedEntryCount(),
-                        decoded.voxelQuadBuffer().remaining(),
-                        expandGeneralQuads ? decoded.generalQuadBuffer().remaining() : 0,
-                        loc.compressedLen);
                 return true;
             } finally {
                 seg.activeReaders.decrementAndGet();
@@ -2160,6 +2158,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     }
 
     private void evictBadLocationLocked(long pageKey, int lodLevel, PageLocation loc) {
+        static1mLru.remove(pageKey);
         if (indexRemoveIfMatchLocked(pageKey, loc) && lodLevel == 1 && onQuadrantEvicted != null) {
             onQuadrantEvicted.accept(pageKey);
         }

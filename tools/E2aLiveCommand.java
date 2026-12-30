@@ -1255,6 +1255,8 @@ public final class E2aLiveCommand {
                 int waterStep = CliSupport.jsonInt(parsed, "crossLodWaterElevationStepCount", 0);
                 int orphans = CliSupport.jsonInt(parsed, "rollupOrphanCount", 0);
                 int zeroLight = CliSupport.jsonInt(parsed, "zeroLightSurfaceCount", 0);
+                int sentinelMaterialQuads =
+                        CliSupport.jsonInt(parsed, "sentinelMaterialQuadCount", 0);
                 long durMs = CliSupport.jsonLong(parsed, "durationMs", 0L);
                 List<String> samples = new ArrayList<>();
                 Map<String, Integer> perKind = new LinkedHashMap<>();
@@ -1289,7 +1291,9 @@ public final class E2aLiveCommand {
                         orphans,
                         zeroLight,
                         durMs,
-                        samples);
+                        samples,
+                        "",
+                        sentinelMaterialQuads);
             } catch (Exception ex) {
                 err.println("[E2A_LIVE_OFFLINE_AUDIT_FAIL] " + ex.getMessage());
                 return E2aLiveEvaluator.OfflineCacheAudit.failed(

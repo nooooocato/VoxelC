@@ -694,4 +694,135 @@ final class AdapterHorizonCutoverAndEmptyMaskTest {
                     "packedDeltaXzYU16 must invalidate cached 0 when ramLoadGeneration/readableDataVersion advances");
         }
     }
+
+    @Test
+    void partialPersistedWarmQuadrantNeverBlindsSuperNodeCoverageOrEmptySlice(
+            @TempDir Path tempDir) {
+        int[] pal = {0xFFFFFFFF, 0xFF79C05A};
+        // Seed cx in {0,1,4,5,6,7}, cz in [0..7] (>= 24 KiB LZ4-compressed), leaving cx in {2,3}
+        // UNPERSISTED inside L2 super-node (0, 0, 0) [cx=0..3, cz=0..3]!
+        try (VclodRegionDiskCache seeder =
+                new VclodRegionDiskCache(tempDir, Lz4BlockCompressor.fast())) {
+            java.util.Random rng = new java.util.Random(20261230L);
+            for (int cz = 0; cz < 8; cz++) {
+                for (int cx : new int[] {0, 1, 4, 5, 6, 7}) {
+                    for (int sy = 2; sy <= 3; sy++) {
+                        int[] quads = new int[256];
+                        for (int i = 0; i < 128; i++) {
+                            quads[i * 2] =
+                                    (2 << 20)
+                                            | ((rng.nextInt(8)) << 8)
+                                            | ((rng.nextInt(8)) << 4)
+                                            | rng.nextInt(8);
+                            quads[i * 2 + 1] = (1 + rng.nextInt(0x7FFF)) | (3 << 26);
+                        }
+                        seeder.putEntry(
+                                new VclodCodec.RegionEntry(
+                                        PackedNodeKey.packLod0(cx, sy, cz),
+                                        (byte) 1,
+                                        SectionVisibilityBuilder.ALL_VISIBLE,
+                                        (byte) 0xF0,
+                                        quads,
+                                        pal),
+                                1L);
+                    }
+                }
+            }
+            seeder.flushAllSync();
+            int diskBytes =
+                    seeder.pyramidStore().sumLod1CompressedBytesForPage(0, 0)
+                            + seeder.pyramidStore().pageCompressedBytes(2, 0, 0);
+            assertTrue(
+                    diskBytes >= 24 * 1024,
+                    "Seeded partial quadrant must exceed 24 KiB warm-defer floor, got "
+                            + diskBytes);
+        }
+
+        try (VclodRegionDiskCache warm =
+                new VclodRegionDiskCache(tempDir, Lz4BlockCompressor.fast())) {
+            warm.loadSuperNodePageSync(2, 0, 0);
+            VclodPyramidDataSource source = new VclodPyramidDataSource(warm);
+            // Stage brand-new unpersisted column (3, 1) into partially-persisted warm quadrant
+            // (0,0).
+            VclodCodec.RegionEntry newCol =
+                    new VclodCodec.RegionEntry(
+                            PackedNodeKey.packLod0(3, 2, 1),
+                            (byte) 1,
+                            SectionVisibilityBuilder.ALL_VISIBLE,
+                            (byte) 0xF0,
+                            new int[] {(2 << 20) | (7 << 16) | (7 << 12), 1 | (3 << 26)},
+                            pal);
+            warm.putColumnAtomic(3, 1, 0, 8, java.util.List.of(newCol), System.nanoTime(), false);
+
+            long l2Zero = PackedNodeKey.fromSection(2, 0, 0, 0);
+            assertFalse(
+                    source.superNodeCoversFallbackColumn(l2Zero, PackedNodeKey.packLod0(3, 2, 1)),
+                    "Unpersisted column (3, 1) must NOT be falsely reported as covered by partial"
+                            + " L2(0,0,0)");
+            assertFalse(
+                    source.isSuperRootConfirmedEmptyAtSlice(PackedNodeKey.pack(2, 0, 0, 2)),
+                    "Dirty page must NOT short-circuit isSuperRootConfirmedEmptyAtSlice to true");
+            assertTrue(
+                    source.superNodeCoversFallbackColumn(l2Zero, PackedNodeKey.packLod0(1, 2, 1)),
+                    "Already-persisted column (1, 1) covered by L2(0,0,0) exactCellMask4096 must"
+                            + " still return true so coarsening never deadlocks");
+        }
+    }
+
+    @Test
+    void derivedChildUploadRespectsTicketLodLevelInsteadOfFallingThroughToCoarserParent(
+            @TempDir Path tempDir) {
+        int[] pal = {0xFFFFFFFF, 0xFF79C05A};
+        int solidW1 = 1 | (3 << QuadData.POROSITY_AO2_SHIFT);
+        try (VclodRegionDiskCache seeder =
+                new VclodRegionDiskCache(tempDir, Lz4BlockCompressor.fast())) {
+            seeder.switchWorldScope("derived_lod_pin");
+            for (int sy : new int[] {3, 4}) {
+                seeder.putEntry(
+                        new VclodCodec.RegionEntry(
+                                PackedNodeKey.packLod0(0, sy, 0),
+                                (byte) 1,
+                                SectionVisibilityBuilder.ALL_VISIBLE,
+                                (byte) 0xF0,
+                                new int[] {(2 << 20) | (7 << 16) | (7 << 12), solidW1},
+                                pal),
+                        1L);
+            }
+            seeder.flushAllSync();
+        }
+
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cold =
+                        new VclodRegionDiskCache(tempDir, Lz4BlockCompressor.fast());
+                VmaRegionArena arena = new VmaRegionArena(backend, 16_384, 256)) {
+            cold.switchWorldScope("derived_lod_pin");
+            // Cache ONLY L3 (L2 is intentionally unloaded from VclodSuperNodePageCache).
+            cold.loadSuperNodePageSync(3, 0, 0);
+            VclodPyramidDataSource source = new VclodPyramidDataSource(cold);
+            AdapterHorizonArenaPort port = new AdapterHorizonArenaPort(arena, source);
+
+            long childTiered =
+                    PackedNodeKey.withTier(PackedNodeKey.packLod0(0, 4, 0), ResidencyTier.L1_2M);
+            UploadTicket lod2DerivedTicket =
+                    new UploadTicket(childTiered, 2, 0, false, true, false, 1, 0, 1L);
+            HorizonArenaPort.ApplyResult res =
+                    port.applyDelta(
+                            new CutSetDelta(
+                                    1L,
+                                    0L,
+                                    List.of(lod2DerivedTicket),
+                                    new long[0],
+                                    new long[0],
+                                    new long[0]));
+            assertEquals(
+                    HorizonArenaPort.ApplyResult.OUTCOME_MISSING_LRU,
+                    res.outcomeAt(0),
+                    "Derived ticket pinned to lodLevel=2 must NOT silently fall through to L3 and"
+                            + " upload mismatched lodLevel=3 into GPU VRAM");
+            assertEquals(
+                    -1,
+                    arena.findNodeSlot(childTiered),
+                    "Mismatched L3 payload must not occupy slot for lodLevel=2 derived ticket");
+        }
+    }
 }

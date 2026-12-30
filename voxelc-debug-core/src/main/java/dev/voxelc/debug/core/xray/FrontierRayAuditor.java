@@ -37,6 +37,7 @@ final class FrontierRayAuditor {
             int explicitScanRadius,
             int frontierScanMaxCheb,
             int maxVramCheb,
+            double strictMoatRadiusBlocks,
             Map<Long, FrameVramAuditAnalyzer.ColumnAuditInfo> colByKey,
             Map<Long, Integer> colMinLod,
             Map<Long, Integer> colMaxSy) {}
@@ -48,7 +49,8 @@ final class FrontierRayAuditor {
             int anchorCz,
             Map<Long, FrameVramAuditAnalyzer.ColumnAuditInfo> colByKey,
             Map<Long, Integer> colMinLod,
-            Map<Long, Integer> colMaxSy) {
+            Map<Long, Integer> colMaxSy,
+            double strictMoatRadiusBlocks) {
         double minLiveSurfaceY = Double.POSITIVE_INFINITY;
         int maxSuppliedColCheb = 0;
         for (FrameVramAuditAnalyzer.ColumnAuditInfo c : input.columns()) {
@@ -93,6 +95,7 @@ final class FrontierRayAuditor {
                 explicitScanRadius,
                 frontierScanMaxCheb,
                 maxVramCheb,
+                strictMoatRadiusBlocks,
                 colByKey,
                 colMinLod,
                 colMaxSy);
@@ -219,7 +222,13 @@ final class FrontierRayAuditor {
                                             || (cheb > ctx.maxVramCheb()
                                                     && (enteredVirgin
                                                             || cheb <= frontierScanMaxCheb + 1))));
-            boolean isTrulyVirgin = infoAllowsVirgin && vramLod == null;
+            boolean coarseVramOverlapsVerifiedVirgin =
+                    ctx.explicitScanRadius() > 0
+                            && cheb <= frontierScanMaxCheb
+                            && vramLod != null
+                            && vramLod >= 2;
+            boolean isTrulyVirgin =
+                    infoAllowsVirgin && (vramLod == null || coarseVramOverlapsVerifiedVirgin);
 
             if (undersideUpRay) {
                 if (maxRayY >= -64.0) {
@@ -293,15 +302,27 @@ final class FrontierRayAuditor {
                                         : (cheb > ctx.maxVramCheb()
                                                 ? frontierScanMaxCheb + 1
                                                 : frontierScanMaxCheb);
-                        if (cheb > enterLimit || maxRayY < ctx.surfaceFloorY()) {
+                        if (cheb > enterLimit
+                                || maxRayY < ctx.surfaceFloorY()
+                                || (ctx.strictMoatRadiusBlocks() > 0.0
+                                        && tPrev * horizLen <= ctx.strictMoatRadiusBlocks())) {
                             return false;
                         }
                         enteredVirgin = true;
                     }
-                    if (tNext >= tEnd - 1e-4) {
+                    if (minRayY <= Math.max(64.0, ctx.surfaceFloorY() + 16.0)
+                            && (ctx.strictMoatRadiusBlocks() <= 0.0
+                                    || tNext * horizLen > ctx.strictMoatRadiusBlocks())) {
                         groundHitInVirgin = true;
                     }
-                } else if (tNext >= tEnd - 1e-4 && dy < -0.02) {
+                    if (tNext >= tEnd - 1e-4) {
+                        if (ctx.strictMoatRadiusBlocks() > 0.0
+                                && tNext * horizLen <= ctx.strictMoatRadiusBlocks()) {
+                            return false;
+                        }
+                        groundHitInVirgin = true;
+                    }
+                } else if (tNext >= tEnd - 1e-4 && dy < -0.02 && !groundHitInVirgin) {
                     return false;
                 }
             }

@@ -502,6 +502,8 @@ public final class NestedMonotoneResidencyController {
         boolean sawFailedCap = applyResult.failedCapacityCount() > 0;
         boolean sawRetryNeeded = false;
         boolean stagedPreBatchFailed = false;
+        int[] cowOutcomeFlags = {0};
+        List<Long> obsoleteDerivedCowRetires = null;
 
         for (int i = 0; i < uploadCount; i++) {
             CutSetMaskSolver.PlannedUpload pu = plannedUploads.get(i);
@@ -523,19 +525,9 @@ public final class NestedMonotoneResidencyController {
                 continue;
             }
             if (pu.ticket().replacesExistingSlot()) {
-                if (outcome == HorizonArenaPort.ApplyResult.OUTCOME_UPLOADED) {
-                    cache.registerResident(
-                            pu.ticket(),
-                            pu.parentTieredKey(),
-                            pu.initialState(),
-                            pu.zoomBoosted(),
-                            pu.hiddenByL0());
-                } else if (outcome == HorizonArenaPort.ApplyResult.OUTCOME_FAILED_CAPACITY) {
-                    sawFailedCap = true;
-                    sawRetryNeeded = true;
-                } else if (outcome == HorizonArenaPort.ApplyResult.OUTCOME_MISSING_LRU) {
-                    sawRetryNeeded = true;
-                }
+                obsoleteDerivedCowRetires =
+                        handleCowReplacementOutcome(
+                                pu, outcome, obsoleteDerivedCowRetires, cowOutcomeFlags);
                 continue;
             }
             long gRoot = resolveGroupRoot(pu.ticket().tieredNodeKey(), newUploadParentMap);
@@ -701,6 +693,8 @@ public final class NestedMonotoneResidencyController {
         }
 
         boolean rolledBack = !rollbackUnhides.isEmpty() || !rollbackRetires.isEmpty();
+        retireObsoleteDerivedCowKeys(
+                obsoleteDerivedCowRetires, plan.retireReadyFrame(), rollbackRetires);
         if (committedHandoffRetires != null && !committedHandoffRetires.isEmpty()) {
             rollbackRetires.addAll(committedHandoffRetires);
         }
@@ -712,7 +706,7 @@ public final class NestedMonotoneResidencyController {
                             frameIndex, worldEpoch, List.of(), EMPTY_LONGS, unhideArr, retireArr);
             arenaPort.applyDelta(followUpDelta);
         }
-        int flags = 0;
+        int flags = cowOutcomeFlags[0];
         if (rolledBack) {
             flags |= OUTCOME_FLAG_ROLLBACK;
         }
@@ -723,6 +717,55 @@ public final class NestedMonotoneResidencyController {
             flags |= OUTCOME_FLAG_RETRY_NEEDED;
         }
         return flags;
+    }
+
+    private List<Long> handleCowReplacementOutcome(
+            CutSetMaskSolver.PlannedUpload pu,
+            byte outcome,
+            List<Long> obsoleteDerivedCowRetires,
+            int[] cowOutcomeFlags) {
+        if (outcome == HorizonArenaPort.ApplyResult.OUTCOME_UPLOADED) {
+            cache.registerResident(
+                    pu.ticket(),
+                    pu.parentTieredKey(),
+                    pu.initialState(),
+                    pu.zoomBoosted(),
+                    pu.hiddenByL0());
+            return obsoleteDerivedCowRetires;
+        }
+        if ((outcome == HorizonArenaPort.ApplyResult.OUTCOME_EMPTY_GEOMETRY
+                        || outcome == HorizonArenaPort.ApplyResult.OUTCOME_EMPTY_SHED)
+                && !pu.ticket().derivedChild()
+                && cache.isDerivedChild(pu.ticket().tieredNodeKey())) {
+            List<Long> out =
+                    obsoleteDerivedCowRetires != null
+                            ? obsoleteDerivedCowRetires
+                            : new ArrayList<>(2);
+            out.add(pu.ticket().tieredNodeKey());
+            return out;
+        }
+        if (outcome == HorizonArenaPort.ApplyResult.OUTCOME_FAILED_CAPACITY) {
+            cowOutcomeFlags[0] |= OUTCOME_FLAG_FAILED_CAPACITY | OUTCOME_FLAG_RETRY_NEEDED;
+        } else if (outcome == HorizonArenaPort.ApplyResult.OUTCOME_MISSING_LRU) {
+            cowOutcomeFlags[0] |= OUTCOME_FLAG_RETRY_NEEDED;
+        }
+        return obsoleteDerivedCowRetires;
+    }
+
+    private void retireObsoleteDerivedCowKeys(
+            List<Long> obsoleteDerivedCowRetires,
+            long retireReadyFrame,
+            Set<Long> rollbackRetires) {
+        if (obsoleteDerivedCowRetires == null) {
+            return;
+        }
+        for (int i = 0, n = obsoleteDerivedCowRetires.size(); i < n; i++) {
+            long tk = obsoleteDerivedCowRetires.get(i);
+            if (cache.isResident(tk)) {
+                cache.retireNode(tk, retireReadyFrame);
+                rollbackRetires.add(tk);
+            }
+        }
     }
 
     private boolean commitStagedUploadsOnOutcome(

@@ -390,6 +390,7 @@ public final class PyramidPageRecord {
     public volatile boolean backpressureQueued;
     public volatile boolean needsBackpressureReflush;
     public volatile boolean hasSyncEdit;
+    private volatile boolean coarsenBlockingDirty;
     public volatile long ramMutationSeq;
     public volatile long flushedSeq;
     public volatile long lastAccessSeq;
@@ -572,6 +573,31 @@ public final class PyramidPageRecord {
 
     public boolean isAnyDirty() {
         return dirtyQuadrantMask != 0;
+    }
+
+    /**
+     * Wait-free O(1) Render-Thread check whether this page holds unpersisted dirty data, a sync
+     * edit, or pending parent rollup that must block coarse {@code L2..L4} cut-set transitions.
+     */
+    public boolean hasCoarsenBlockingDirty() {
+        return rollupBackfillPending || (dirtyQuadrantMask != 0 && coarsenBlockingDirty);
+    }
+
+    private void refreshCoarsenBlockingDirtyLocked() {
+        boolean blocking = hasSyncEdit && dirtyQuadrantMask != 0;
+        if (!blocking && dirtyQuadrantMask != 0) {
+            for (int q = 0; q < QUADRANT_COUNT; q++) {
+                QuadrantData qd = quadrants[q];
+                if (qd.dirty
+                        && (!qd.hasPreExistingDiskData
+                                || !qd.persistedLod1ColMaskKnown
+                                || qd.newUnpersistedSeq > flushedSeq)) {
+                    blocking = true;
+                    break;
+                }
+            }
+        }
+        this.coarsenBlockingDirty = blocking;
     }
 
     public boolean isPageRollupPending() {
@@ -934,12 +960,27 @@ public final class PyramidPageRecord {
         if (hasNonEmptyLod1Payload && knownMissingOnDisk) {
             qd.newUnpersistedSeq = ramMutationSeq;
         }
+        refreshCoarsenBlockingDirtyLocked();
         return Integer.bitCount(dirtyQuadrantMask);
+    }
+
+    /** Marks quadrant {@code q} as carrying at least one unpersisted {@code LOD 1} column. */
+    public void markQuadrantUnpersisted(int q) {
+        if (q < 0 || q >= QUADRANT_COUNT) {
+            return;
+        }
+        synchronized (stateLock) {
+            QuadrantData qd = quadrants[q];
+            if (qd.dirty) {
+                qd.newUnpersistedSeq = Math.max(qd.newUnpersistedSeq, ramMutationSeq);
+                refreshCoarsenBlockingDirtyLocked();
+            }
+        }
     }
 
     /** Finalizes page-level disk decode and clears phantom empty quadrants cleanly. */
     public void finishDiskLoad(boolean fullMultiLod, int decodedQuadrantMask) {
-        finishDiskLoad(fullMultiLod, decodedQuadrantMask, true);
+        finishDiskLoad(fullMultiLod, decodedQuadrantMask, true, null);
     }
 
     /**
@@ -947,6 +988,18 @@ public final class PyramidPageRecord {
      */
     public void finishDiskLoad(
             boolean fullMultiLod, int decodedQuadrantMask, boolean canClearPhantomQuadrants) {
+        finishDiskLoad(fullMultiLod, decodedQuadrantMask, canClearPhantomQuadrants, null);
+    }
+
+    /**
+     * Finalizes page-level disk decode, preserving exact on-disk {@code LOD 1} column masks even
+     * when live dirty writes raced ahead of disk decode so unpersisted columns flush promptly.
+     */
+    public void finishDiskLoad(
+            boolean fullMultiLod,
+            int decodedQuadrantMask,
+            boolean canClearPhantomQuadrants,
+            long[] decodedDiskLod1ColMasks) {
         synchronized (stateLock) {
             for (int q = 0; q < QUADRANT_COUNT; q++) {
                 int bit = 1 << q;
@@ -963,7 +1016,18 @@ public final class PyramidPageRecord {
                     persistedLod1QuadrantMask |= bit;
                     qd.hasPreExistingDiskData = true;
                     qd.fullLod1InRam = true;
-                    if (!qd.dirty) {
+                    if (decodedDiskLod1ColMasks != null) {
+                        qd.persistedLod1ColMask64 = decodedDiskLod1ColMasks[q];
+                        qd.persistedLod1ColMaskKnown = true;
+                        if (qd.dirty) {
+                            if ((qd.populatedLod1ColMask64 & ~qd.persistedLod1ColMask64) != 0L) {
+                                qd.newUnpersistedSeq =
+                                        Math.max(qd.newUnpersistedSeq, ramMutationSeq);
+                            } else {
+                                qd.newUnpersistedSeq = 0L;
+                            }
+                        }
+                    } else if (!qd.dirty) {
                         qd.persistedLod1ColMask64 = qd.populatedLod1ColMask64;
                         qd.persistedLod1ColMaskKnown = true;
                     }
@@ -981,6 +1045,7 @@ public final class PyramidPageRecord {
             if (fullMultiLod) {
                 fullLoadedFromDisk = true;
             }
+            refreshCoarsenBlockingDirtyLocked();
         }
     }
 
@@ -1007,6 +1072,7 @@ public final class PyramidPageRecord {
             }
             if (dQuadMask == 0) {
                 dirtyQuadrantMask = 0;
+                coarsenBlockingDirty = false;
                 return null;
             }
             snapshot.sort(entryOrder);
@@ -1121,6 +1187,7 @@ public final class PyramidPageRecord {
             if (remainingDirtyMask == 0) {
                 needsBackpressureReflush = false;
             }
+            refreshCoarsenBlockingDirtyLocked();
             return Integer.bitCount(dirtyQuadrantMask);
         }
     }
@@ -1140,6 +1207,7 @@ public final class PyramidPageRecord {
             backpressureQueued = false;
             needsBackpressureReflush = false;
             hasSyncEdit = false;
+            coarsenBlockingDirty = false;
         }
     }
 
@@ -1165,6 +1233,7 @@ public final class PyramidPageRecord {
             lod1LoadedFromDisk = false;
             fullLoadedFromDisk = false;
             hasSyncEdit = false;
+            coarsenBlockingDirty = false;
             return true;
         }
     }

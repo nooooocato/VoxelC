@@ -391,6 +391,10 @@ final class AdapterPyramidArenaFuzzTest {
                                 // preservation runs cleanly.
                                 assertEquals(-1, arena.findNodeSlot(missedTicket.tieredNodeKey()));
                                 injectedLruMisses.incrementAndGet();
+                                if (subRes.failedCapacityCount() > 0) {
+                                    realFailedCapacityEvents.addAndGet(
+                                            subRes.failedCapacityCount());
+                                }
                                 return new ApplyResult(
                                         subRes.uploadedCount(),
                                         subRes.hiddenCount(),
@@ -428,6 +432,7 @@ final class AdapterPyramidArenaFuzzTest {
                             0.95, 0.85, 0.90, 0.88, 0.82, 3, 256, 64, 0.25);
             NestedMonotoneResidencyController controller =
                     new NestedMonotoneResidencyController(faultPort, stressCfg);
+            controller.setFrameSolveBudgetNanos(0L, false);
             ColumnEmptyMaskTable l0Mask = new ColumnEmptyMaskTable();
 
             // Drive aggressive back-and-forth refinement/coarsening + zoom spikes pushing real

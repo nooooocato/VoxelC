@@ -1,5 +1,7 @@
 package dev.voxelc.lod.control;
 
+import dev.voxelc.schema.layout.PackedNodeKey;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -127,6 +129,9 @@ final class CutSetCowReplacementPlanner {
         boolean hitUpgradeCap = false;
         boolean retiredObsolete = false;
         int scanned = 0;
+        PrimitiveLongHashSet processedCols = null;
+        List<PyramidResidencyCache.NodeEntry> colUpgrades = new ArrayList<>(8);
+        List<PyramidResidencyCache.NodeEntry> colRetires = new ArrayList<>(4);
         for (; scanned < sliceCap; scanned++) {
             if (budgetNs > 0L
                     && scanned >= 32
@@ -142,51 +147,93 @@ final class CutSetCowReplacementPlanner {
             if (!e.derivedChild || CutSetMaskSolver.containsKey(retireSet, e.tieredKey)) {
                 continue;
             }
-            if (!dataSource.hasNodeData(e.canonicalKey, e.tier)) {
-                if (dataSource.isDataLoadPending(e.canonicalKey, e.tier)) {
-                    pendingWork[0] = true;
-                } else if (!dataSource.hasNonEmptyTerrainInBounds(e.canonicalKey)) {
-                    // Async native L1 region load finished and confirmed this vertical slice is
-                    // empty/culled
-                    // in a baked L1 column (e.g., enclosed underground section): retire the
-                    // temporary DERIVED
-                    // proxy (0 B) so it never lingers as a mixed-LOD/ringMismatch ghost beneath
-                    // native L1.
-                    retireSet.add(e.tieredKey);
-                    unhideSet.remove(e.tieredKey);
-                    hideSet.remove(e.tieredKey);
-                    retiredObsolete = true;
-                }
+            int shift = e.nodeShift;
+            int nx = PackedNodeKey.nx(e.canonicalKey);
+            int nz = PackedNodeKey.nz(e.canonicalKey);
+            long colKey = PackedNodeKey.columnKey(shift, nx, nz);
+            if (processedCols != null && processedCols.contains(colKey)) {
                 continue;
             }
-            if (upgraded >= cap) {
-                pendingWork[0] = true;
-                hitUpgradeCap = true;
-                break;
+            if (processedCols == null) {
+                processedCols = new PrimitiveLongHashSet(16);
             }
-            int nativeLod = e.nodeShift == 0 ? 1 : e.nodeShift;
-            UploadTicket nativeReplace =
-                    new UploadTicket(
-                            e.tieredKey,
-                            nativeLod,
-                            e.nodeShift,
-                            e.fine1m,
-                            false,
-                            true,
-                            Math.max(0, dataSource.estimatedVoxelQuads(e.canonicalKey, e.tier)),
-                            Math.max(0, dataSource.estimatedGeneralQuads(e.canonicalKey, e.tier)),
-                            frameIndex);
-            uploads.add(nativeReplace);
-            plannedUploads.add(
-                    new CutSetMaskSolver.PlannedUpload(
-                            nativeReplace,
-                            e.parentTieredKey,
-                            e.state,
-                            e.zoomBoosted,
-                            e.hiddenByL0,
-                            false));
-            preserveDormantHiddenOnCowReplace(e, unhideSet, hideSet);
-            upgraded++;
+            processedCols.add(colKey);
+
+            colUpgrades.clear();
+            colRetires.clear();
+            boolean columnBlocked = false;
+            int ext = 1 << shift;
+            int eNy = PackedNodeKey.ny(e.canonicalKey);
+            int minNy = Math.min(eNy, Math.floorDiv(-4, ext));
+            int maxNy = Math.max(eNy, Math.floorDiv(23, ext));
+            for (int ny = minNy; ny <= maxNy; ny++) {
+                long sibKey = PackedNodeKey.withTier(PackedNodeKey.pack(shift, nx, nz, ny), e.tier);
+                PyramidResidencyCache.NodeEntry sib = ny == eNy ? e : cache.entry(sibKey);
+                if (sib == null
+                        || !sib.derivedChild
+                        || CutSetMaskSolver.containsKey(retireSet, sib.tieredKey)) {
+                    continue;
+                }
+                if (dataSource.hasNodeData(sib.canonicalKey, sib.tier)) {
+                    colUpgrades.add(sib);
+                } else if (dataSource.isDataLoadPending(sib.canonicalKey, sib.tier)) {
+                    pendingWork[0] = true;
+                    columnBlocked = true;
+                } else if (!dataSource.hasNonEmptyTerrainInBounds(sib.canonicalKey)) {
+                    colRetires.add(sib);
+                } else {
+                    columnBlocked = true;
+                }
+            }
+            if (columnBlocked) {
+                continue;
+            }
+            if (!colUpgrades.isEmpty()) {
+                if (upgraded > 0 && upgraded + colUpgrades.size() > cap) {
+                    pendingWork[0] = true;
+                    hitUpgradeCap = true;
+                    break;
+                }
+                int nativeLod = shift == 0 ? 1 : shift;
+                for (int u = 0, un = colUpgrades.size(); u < un; u++) {
+                    PyramidResidencyCache.NodeEntry sib = colUpgrades.get(u);
+                    UploadTicket nativeReplace =
+                            new UploadTicket(
+                                    sib.tieredKey,
+                                    nativeLod,
+                                    sib.nodeShift,
+                                    sib.fine1m,
+                                    false,
+                                    true,
+                                    Math.max(
+                                            0,
+                                            dataSource.estimatedVoxelQuads(
+                                                    sib.canonicalKey, sib.tier)),
+                                    Math.max(
+                                            0,
+                                            dataSource.estimatedGeneralQuads(
+                                                    sib.canonicalKey, sib.tier)),
+                                    frameIndex);
+                    uploads.add(nativeReplace);
+                    plannedUploads.add(
+                            new CutSetMaskSolver.PlannedUpload(
+                                    nativeReplace,
+                                    sib.parentTieredKey,
+                                    sib.state,
+                                    sib.zoomBoosted,
+                                    sib.hiddenByL0,
+                                    false));
+                    preserveDormantHiddenOnCowReplace(sib, unhideSet, hideSet);
+                    upgraded++;
+                }
+            }
+            for (int r = 0, rn = colRetires.size(); r < rn; r++) {
+                PyramidResidencyCache.NodeEntry sib = colRetires.get(r);
+                retireSet.add(sib.tieredKey);
+                unhideSet.remove(sib.tieredKey);
+                hideSet.remove(sib.tieredKey);
+                retiredObsolete = true;
+            }
         }
         if (pacing != null) {
             pacing.advanceDerivedUpgradeCursor(

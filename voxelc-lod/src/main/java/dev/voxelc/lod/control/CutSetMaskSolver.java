@@ -1517,6 +1517,12 @@ public final class CutSetMaskSolver {
         if (groupUploads.isEmpty() && groupHides.isEmpty() && groupReparents.isEmpty()) {
             return;
         }
+        if (!group.fine1mUpgrade()
+                && StagedAtomicColumnUploader.hasMixedActiveColumnLod(
+                        groupPlanned, groupReparents, cache)) {
+            pendingWork[0] = true;
+            return;
+        }
         if (emptySliceHides != null) {
             groupHides.addAll(emptySliceHides);
         }

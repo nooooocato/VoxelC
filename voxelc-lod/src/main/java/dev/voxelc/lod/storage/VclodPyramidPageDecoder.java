@@ -372,6 +372,7 @@ final class VclodPyramidPageDecoder {
             boolean fullMultiLod) {
         VclodPyramidDiskStore.ReaderScratch scratch = readerScratch.get();
         int decodedMask = 0;
+        long[] decodedDiskLod1ColMasks = new long[PyramidPageRecord.QUADRANT_COUNT];
         boolean hasAnyLod1Quadrant = false;
         for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
             if (closing.get()) {
@@ -384,7 +385,9 @@ final class VclodPyramidPageDecoder {
                 if (store.loadPageConcurrent(1, rx, rz, scope.idResolver, null, false, scratch)
                         && scratch.outcome().hit()) {
                     lod1PageDecodeCount.incrementAndGet();
-                    decodedMask |= importShift0PageScratchIntoQuadrants(page, scratch.decoded(), 1);
+                    decodedMask |=
+                            importShift0PageScratchIntoQuadrants(
+                                    page, scratch.decoded(), 1, decodedDiskLod1ColMasks);
                 }
             }
         }
@@ -404,7 +407,11 @@ final class VclodPyramidPageDecoder {
                 }
             }
         }
-        page.finishDiskLoad(fullMultiLod, decodedMask, fullMultiLod || hasAnyLod1Quadrant);
+        page.finishDiskLoad(
+                fullMultiLod,
+                decodedMask,
+                fullMultiLod || hasAnyLod1Quadrant,
+                decodedDiskLod1ColMasks);
     }
 
     private static int computeNonEmptyNyMaskFromScratch(
@@ -534,6 +541,14 @@ final class VclodPyramidPageDecoder {
 
     private static int importShift0PageScratchIntoQuadrants(
             PyramidPageRecord page, VclodV5Codec.OffHeapPageDecodeScratch scratch, int targetLod) {
+        return importShift0PageScratchIntoQuadrants(page, scratch, targetLod, null);
+    }
+
+    private static int importShift0PageScratchIntoQuadrants(
+            PyramidPageRecord page,
+            VclodV5Codec.OffHeapPageDecodeScratch scratch,
+            int targetLod,
+            long[] outDiskLod1ColMasks) {
         int entryCount = scratch.decodedEntryCount();
         if (entryCount <= 0) {
             return 0;
@@ -587,6 +602,9 @@ final class VclodPyramidPageDecoder {
             boolean fine1m = scratch.entryFine1m(i) && lod == 1;
             int qIdx = PyramidPageRecord.quadrantIndex(rx, rz);
             populatedMask |= (1 << qIdx);
+            if (outDiskLod1ColMasks != null && lod == 1) {
+                outDiskLod1ColMasks[qIdx] |= QuadrantData.colMaskBit(sx, sz);
+            }
             VclodCodec.RegionEntry entry =
                     new VclodCodec.RegionEntry(
                             secKey,

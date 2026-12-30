@@ -746,6 +746,9 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         }
         totalBytesGenerated.addAndGet(Math.max(0, entry.rawByteEstimate()));
         page.putEntry(qIdx, colKey, subKey, entry, nowNanos, syncEdit);
+        if ((entry.lodLevel() & 0xFF) == 1 && !entry.isTombstone()) {
+            scope.flagUnpersistedIfMissingInCachedLod2(page, qIdx, sx, sz);
+        }
         page.touchAccess(ramAccessClock.incrementAndGet());
         scope.dirtyPages.put(page.pageCoordKey, page);
         if (!hadPageBefore || !hadEntryBefore || syncEdit) {
@@ -812,6 +815,9 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         }
         page.putColumnAtomic(
                 qIdx, chunkX, chunkZ, minSecY, maxSecY, occupiedEntries, nowNanos, syncEdit);
+        if (occupiedEntries != null && !occupiedEntries.isEmpty()) {
+            scope.flagUnpersistedIfMissingInCachedLod2(page, qIdx, chunkX, chunkZ);
+        }
         page.touchAccess(ramAccessClock.incrementAndGet());
         scope.dirtyPages.put(page.pageCoordKey, page);
         if (!hadPageBefore || !hadColumnBefore || syncEdit) {
@@ -1396,13 +1402,12 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     }
 
     public boolean hasDirtyLod1Page(int pageX, int pageZ) {
-        VclodRegionScopeState scope = activeScope;
-        PyramidPageRecord page = scope.getPage(pageX, pageZ);
-        return page != null
-                && page.isAnyDirty()
-                && (page.hasSyncEdit
-                        || page.isPageRollupPending()
-                        || !VclodPyramidPageFlusher.isWarmRewriteDeferred(scope, page));
+        PyramidPageRecord page = activeScope.getPage(pageX, pageZ);
+        return page != null && page.hasCoarsenBlockingDirty();
+    }
+
+    public int cachedLod2ColumnOccupancy(int chunkX, int chunkZ) {
+        return activeScope.cachedLod2ColumnOccupancy(chunkX, chunkZ);
     }
 
     /**

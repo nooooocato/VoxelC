@@ -135,19 +135,42 @@ public final class ClientFrameVramAuditService {
                                                             * SectionMetaLayout.BYTE_SIZE)));
 
                     AtomicReference<WorldAuditMeta> boundMeta = new AtomicReference<>();
-                    return coordinator
-                            .armCapture(
-                                    capReq,
-                                    () -> {
-                                        RenderpearlCameraExtractor.CapturedCameraFrame liveCam =
-                                                framePipeline.frameContext().cameraFrame();
-                                        boundMeta.set(
-                                                collectWorldAuditMeta(
-                                                        liveCam != null ? liveCam : cam,
-                                                        maxSlots,
-                                                        checkUnbakedMoats,
-                                                        activeFlightHandoff));
-                                    })
+                    FrameContext preFc = framePipeline.frameContext();
+                    RenderpearlCameraExtractor.CapturedCameraFrame preCam = preFc.cameraFrame();
+                    RenderpearlCameraExtractor.CapturedCameraFrame refCam =
+                            preCam != null ? preCam : cam;
+                    double preAnchorX =
+                            preFc.streamingFrozen() ? preFc.freezeOriginX() : refCam.camPosX();
+                    double preAnchorZ =
+                            preFc.streamingFrozen() ? preFc.freezeOriginZ() : refCam.camPosZ();
+                    Minecraft preMc = safeMinecraft();
+                    int preRd =
+                            (preMc != null && preMc.options != null)
+                                    ? Math.max(2, preMc.options.getEffectiveRenderDistance())
+                                    : 12;
+                    VclodRegionDiskCache preDisk = framePipeline.vclodDiskCache();
+                    return CompletableFuture.runAsync(() ->
+                                    prewarmBandSuperNodePages(
+                                            preDisk,
+                                            Math.floorDiv((int) Math.floor(preAnchorX), 16),
+                                            Math.floorDiv((int) Math.floor(preAnchorZ), 16),
+                                            preRd))
+                            .thenCompose(_ ->
+                                    coordinator.armCapture(
+                                            capReq,
+                                            () -> {
+                                                RenderpearlCameraExtractor.CapturedCameraFrame
+                                                        liveCam =
+                                                                framePipeline
+                                                                        .frameContext()
+                                                                        .cameraFrame();
+                                                boundMeta.set(
+                                                        collectWorldAuditMeta(
+                                                                liveCam != null ? liveCam : cam,
+                                                                maxSlots,
+                                                                checkUnbakedMoats,
+                                                                activeFlightHandoff));
+                                            }))
                             .thenApplyAsync(snap -> {
                                 WorldAuditMeta meta = boundMeta.get();
                                 if (meta == null) {
@@ -221,12 +244,83 @@ public final class ClientFrameVramAuditService {
             staticTrailTickSkip = 0;
         }
         ClientLevel level = mc.level;
+        LevelLightEngine lightEngine = level.getLightEngine();
+        var l0EmptyMask = framePipeline.streamDriver().l0EmptyMaskTable();
+        int minSecY = level.getMinSectionY();
         for (int dz = -rd; dz <= rd; dz++) {
             for (int dx = -rd; dx <= rd; dx++) {
                 int cx = camCx + dx;
                 int cz = camCz + dz;
-                if (level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false) != null) {
-                    rememberLiveColumn(cx, cz);
+                if (!l0EmptyMask.isColumnLiveLoaded(cx, cz)) {
+                    continue;
+                }
+                LevelChunk chunk = level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false);
+                if (chunk != null) {
+                    int topSy = findTopNonAirSectionY(chunk, minSecY);
+                    boolean topL0Known =
+                            topSy != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
+                                    && l0EmptyMask.isL0Known(cx, topSy, cz);
+                    boolean lightReady =
+                            topL0Known
+                                    && (lightEngine == null
+                                            || lightEngine.lightOnInColumn(
+                                                    SectionPos.getZeroNode(cx, cz)))
+                                    && !CowSectionStreamDriver.isColumnSkyAboveZero(level, cx, cz);
+                    if (shouldRecordActiveTrailColumn(true, lightReady, topL0Known)) {
+                        rememberLiveColumn(cx, cz);
+                    }
+                }
+            }
+        }
+    }
+
+    private static int findTopNonAirSectionY(LevelChunk chunk, int minSecY) {
+        LevelChunkSection[] sections = chunk.getSections();
+        for (int i = sections.length - 1; i >= 0; i--) {
+            LevelChunkSection sec = sections[i];
+            if (sec != null && !sec.hasOnlyAir()) {
+                return minSecY + i;
+            }
+        }
+        return WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y;
+    }
+
+    static boolean shouldRecordActiveTrailColumn(
+            boolean liveLoaded, boolean lightReady, boolean topSurfaceL0Known) {
+        return liveLoaded && lightReady && topSurfaceL0Known;
+    }
+
+    static void prewarmBandSuperNodePages(
+            VclodRegionDiskCache diskCache, int anchorCx, int anchorCz, int rdChunks) {
+        if (diskCache == null) {
+            return;
+        }
+        int bandRadius = Math.max(2, rdChunks) + 2;
+        int minPx = (anchorCx - bandRadius) >> 4;
+        int maxPx = (anchorCx + bandRadius) >> 4;
+        int minPz = (anchorCz - bandRadius) >> 4;
+        int maxPz = (anchorCz + bandRadius) >> 4;
+        for (int pz = minPz; pz <= maxPz; pz++) {
+            for (int px = minPx; px <= maxPx; px++) {
+                int probeCx = px << 4;
+                int probeCz = pz << 4;
+                if (diskCache.cachedLod2ColumnOccupancy(probeCx, probeCz) >= 0) {
+                    continue;
+                }
+                int baseRx = px << 1;
+                int baseRz = pz << 1;
+                boolean anyPersisted =
+                        diskCache.hasPersistedRegion(baseRx, baseRz)
+                                || diskCache.hasPersistedRegion(baseRx + 1, baseRz)
+                                || diskCache.hasPersistedRegion(baseRx, baseRz + 1)
+                                || diskCache.hasPersistedRegion(baseRx + 1, baseRz + 1);
+                if (!anyPersisted) {
+                    continue;
+                }
+                try {
+                    diskCache.loadSuperNodePageSync(2, px, pz);
+                } catch (Exception _) {
+                    // Best-effort read-only cache warm for deterministic audit classification
                 }
             }
         }
@@ -309,8 +403,7 @@ public final class ClientFrameVramAuditService {
             int retainMaxMargin = RetainedLod0HandoffTracker.MAX_RETAIN_MARGIN_CHUNKS;
             boolean activelyMoving = framePipeline.isRetainedLod0ActivelyMoving();
             int scanRadius = Math.min(rdChunks + retainMaxMargin, 44);
-            int horizonScanRadius =
-                    diskCache != null ? Math.min(Math.max(rdChunks + 24, 48), 64) : scanRadius;
+            int horizonScanRadius = diskCache != null ? 64 : scanRadius;
             columnScanRadius = horizonScanRadius;
             for (int dz = -scanRadius; dz <= scanRadius; dz++) {
                 for (int dx = -scanRadius; dx <= scanRadius; dx++) {
@@ -320,11 +413,6 @@ public final class ClientFrameVramAuditService {
                     LevelChunk chunk =
                             level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false);
                     boolean liveLoaded = chunk != null;
-                    if (liveLoaded && !streamingFrozen) {
-                        rememberLiveColumn(cx, cz);
-                    }
-                    boolean inActiveTrail =
-                            recentLiveColumnTrail.contains(PackedNodeKey.columnKey(0, cx, cz));
                     int topNonAirSy = WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y;
                     boolean lightReady = false;
                     int evictedSections = 0;
@@ -354,6 +442,16 @@ public final class ClientFrameVramAuditService {
                     boolean hasLoadedLod1 =
                             diskCache != null && diskCache.hasLoadedColumnLod1Data(cx, cz);
                     boolean hasVclod = resolveColumnHasVclod(diskCache, cx, cz, scratch);
+                    boolean rawTopSurfaceL0Known =
+                            topNonAirSy != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
+                                    && l0EmptyMask.isL0Known(cx, topNonAirSy, cz);
+                    if (!streamingFrozen
+                            && shouldRecordActiveTrailColumn(
+                                    liveLoaded, lightReady, rawTopSurfaceL0Known)) {
+                        rememberLiveColumn(cx, cz);
+                    }
+                    boolean inActiveTrail =
+                            recentLiveColumnTrail.contains(PackedNodeKey.columnKey(0, cx, cz));
                     boolean waitLight = liveLoaded && streamDriver.isColumnWaitingForLight(cx, cz);
                     if (waitLight && (streamingFrozen || activeFlightHandoff)) {
                         lightReady = false;
@@ -604,12 +702,19 @@ public final class ClientFrameVramAuditService {
             }
             return diskCache.isColumnKnownBackedByLod1(cx, cz)
                     || (diskCache.hasPersistedRegion(rx, rz)
-                            && !diskCache.hasLod1RegionData(rx, rz));
+                            && !diskCache.hasLod1RegionData(rx, rz)
+                            && diskCache.cachedLod2ColumnOccupancy(cx, cz) != 0);
         }
-        return diskCache.isColumnKnownBackedByLod1(cx, cz)
-                || (diskCache.hasPersistedRegion(rx, rz)
-                        && (!diskCache.isColumnKnownMissingLod1(cx, cz)
-                                || !diskCache.hasLod1RegionData(rx, rz)));
+        if (diskCache.isColumnKnownBackedByLod1(cx, cz)) {
+            return true;
+        }
+        if (!diskCache.hasPersistedRegion(rx, rz)) {
+            return false;
+        }
+        if (!diskCache.isRegionDirty(rx, rz) && diskCache.cachedLod2ColumnOccupancy(cx, cz) == 0) {
+            return false;
+        }
+        return !diskCache.isColumnKnownMissingLod1(cx, cz) || !diskCache.hasLod1RegionData(rx, rz);
     }
 
     /**

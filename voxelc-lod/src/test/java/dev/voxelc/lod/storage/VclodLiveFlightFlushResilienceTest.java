@@ -908,60 +908,101 @@ final class VclodLiveFlightFlushResilienceTest {
     }
 
     @Test
-    void warmDeferredPassiveDirtyPageDoesNotBlockSuperNodeCoarsenDirtyFlag(@TempDir Path tempDir) {
-        // Seed Quadrant (0,0) of 2 warm persisted pages (>= 24 KiB compressed), leaving Quadrant
-        // (1,0) [cx=8..15, cz=0..7] unpersisted.
+    void hasDirtyLod1PageIsWaitFreeAndPartialQuadrantNewColumnSurvivesDirtyLoadRace(
+            @TempDir Path tempDir) throws Exception {
+        // Seed half of Quadrant (0,0) [cx=0..3, cz=0..7] with >= 24 KiB compressed data, leaving
+        // cx=4..7 UNPERSISTED on disk.
         try (VclodRegionDiskCache seeder = new VclodRegionDiskCache(tempDir)) {
-            for (int px = 0; px < 2; px++) {
-                for (int cz = 0; cz < 8; cz++) {
-                    for (int cx = 0; cx < 8; cx++) {
-                        seeder.putEntry(
-                                variedLod1Entry(
-                                        (px << 4) + cx, 4, cz, px * 31 + cx * 19 + cz * 7, 96),
-                                1_000L);
-                        seeder.putEntry(
-                                variedLod1Entry(
-                                        (px << 4) + cx, 5, cz, px * 37 + cx * 23 + cz * 11, 96),
-                                1_000L);
-                    }
+            for (int cz = 0; cz < 8; cz++) {
+                for (int cx = 0; cx < 4; cx++) {
+                    seeder.putEntry(variedLod1Entry(cx, 4, cz, cx * 29 + cz * 13, 140), 1_000L);
+                    seeder.putEntry(variedLod1Entry(cx, 5, cz, cx * 37 + cz * 17, 140), 1_000L);
                 }
             }
             seeder.flushAllSync();
         }
 
         try (VclodRegionDiskCache warm = new VclodRegionDiskCache(tempDir)) {
-            warm.updateCameraBounds(8, 8, 12);
+            warm.updateCameraBounds(4, 4, 12);
             long now = System.nanoTime();
+            // Stage brand-new unpersisted column (6, 1) BEFORE disk load finishes (so
+            // persistedLod1ColMaskKnown == false, fullLod1InRam == false).
+            warm.putColumnAtomic(6, 1, 0, 8, List.of(smallLod1Entry(6, 4, 1)), now, false);
 
-            // 1. Passive re-bake of an ALREADY-PERSISTED column on warm page 0 ->
-            // isWarmRewriteDeferred == true (deferred 180s by flusher). Raw RAM dirty stays true,
-            // but hasDirtyLod1Page MUST return false so CutSetFallbackHandoffPlanner never
-            // deadlocks L1->L2->L3->L4 coarsening for 180s waiting on a deferred flush!
-            warm.putEntry(variedLod1Entry(1, 4, 1, 901, 16), now, false);
-            assertTrue(warm.isRegionDirty(0, 0), "Raw RAM dirty tracking remains true");
+            // [R8-B1] Wait-free contract: hasDirtyLod1Page MUST NEVER block on page.stateLock!
+            var scopeField = VclodRegionDiskCache.class.getDeclaredField("activeScope");
+            scopeField.setAccessible(true);
+            VclodRegionScopeState scope = (VclodRegionScopeState) scopeField.get(warm);
+            PyramidPageRecord page = scope.getPage(0, 0);
+            assertNotNull(page);
+            var lockHeld = new java.util.concurrent.CountDownLatch(1);
+            var releaseLock = new java.util.concurrent.CountDownLatch(1);
+            Thread holder =
+                    new Thread(() -> {
+                        synchronized (page.stateLock) {
+                            lockHeld.countDown();
+                            try {
+                                releaseLock.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                            } catch (InterruptedException _) {
+                                Thread.currentThread().interrupt();
+                            }
+                        }
+                    });
+            holder.start();
+            assertTrue(lockHeld.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            try {
+                boolean dirty =
+                        java.util.concurrent.CompletableFuture.supplyAsync(
+                                        () -> warm.hasDirtyLod1Page(0, 0))
+                                .get(250, java.util.concurrent.TimeUnit.MILLISECONDS);
+                assertTrue(
+                        dirty, "Unproven dirty partial quadrant MUST report hasDirtyLod1Page=true");
+            } finally {
+                releaseLock.countDown();
+                holder.join(2_000L);
+            }
+
+            // [R8-B2] Disk decode racing while qd.dirty==true MUST still record exact disk column
+            // mask and flag unpersisted column (6, 1) for prompt flush & L2 rollup (never 180s
+            // deferred with writes=0).
+            warm.requestAsyncLod1RegionLoad(0, 0);
+            long loadDeadline = System.nanoTime() + 5_000_000_000L;
+            while (!warm.isLod1RegionLoadedInRam(0, 0) && System.nanoTime() < loadDeadline) {
+                Thread.sleep(5L);
+            }
+            assertTrue(warm.isColumnKnownBackedByLod1(0, 0));
+            assertTrue(
+                    warm.isColumnKnownMissingLod1(7, 1),
+                    "finishDiskLoad while qd.dirty==true must still publish exact persisted"
+                            + " column mask");
+            warm.scheduleDueFlushesAsync(now + 8_500_000_000L);
+            long flushDeadline = System.nanoTime() + 5_000_000_000L;
+            while (warm.hasDirtyRegionInPage(0, 0) && System.nanoTime() < flushDeadline) {
+                Thread.sleep(10L);
+            }
+            assertFalse(
+                    warm.hasDirtyRegionInPage(0, 0),
+                    "New column (6, 1) in partially-persisted warm quadrant must flush promptly");
+            assertTrue(warm.totalBytesWritten() > 0L);
+            assertTrue(
+                    warm.loadSuperNodePageSync(2, 0, 0).stream()
+                            .anyMatch(n -> PackedNodeKey.originSectionX(n.nodeKey()) == 4),
+                    "Flushed column (6, 1) must roll up into L2 super-node covering cx=4..7");
+
+            // Purely passive rewrite of an already-persisted column (0, 0) on a warm page with
+            // known persisted column mask must NOT deadlock L2..L4 coarsening for 180s, while a
+            // genuinely new unpersisted column (7, 1) immediately re-engages the coarsen fence.
+            warm.putColumnAtomic(
+                    0, 0, 0, 4, List.of(variedLod1Entry(0, 3, 0, 111, 200)), now + 9_000_000_000L);
+            assertTrue(warm.hasDirtyRegionInPage(0, 0));
             assertFalse(
                     warm.hasDirtyLod1Page(0, 0),
-                    "Warm-deferred passive delta without new columns or syncEdit must NOT block"
-                            + " super-node coarsening");
-
-            // 2. Real player syncEdit on warm page 1 WILL flush promptly -> MUST fence coarsening.
-            warm.putEntry(variedLod1Entry((1 << 4) + 1, 5, 1, 7777, 16), now, true);
-            assertTrue(
-                    warm.hasDirtyLod1Page(1, 0),
-                    "Player syncEdit on warm page must keep hasDirtyLod1Page=true until flushed");
-
-            // 3. Brand-new unpersisted Quadrant (1,0) on warm page 0 WILL flush and roll up ->
-            // MUST flip hasDirtyLod1Page back to true!
-            warm.putEntry(variedLod1Entry(14, 4, 1, 902, 16), now, false);
+                    "Warm passive rewrite of already-persisted column must not block coarsening");
+            warm.putColumnAtomic(
+                    7, 1, 0, 4, List.of(variedLod1Entry(7, 3, 1, 222, 200)), now + 9_100_000_000L);
             assertTrue(
                     warm.hasDirtyLod1Page(0, 0),
-                    "Brand-new unpersisted quadrant on warm page must flip hasDirtyLod1Page=true");
-
-            // 4. Virgin unpersisted page 2 -> MUST report hasDirtyLod1Page=true.
-            warm.putEntry(smallLod1Entry((2 << 4) + 2, 4, 2), now, false);
-            assertTrue(
-                    warm.hasDirtyLod1Page(2, 0),
-                    "Virgin unpersisted page must keep hasDirtyLod1Page=true");
+                    "New unpersisted column (7, 1) must immediately re-engage hasDirtyLod1Page");
         }
     }
 

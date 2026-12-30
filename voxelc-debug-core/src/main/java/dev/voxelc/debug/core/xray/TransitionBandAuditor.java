@@ -175,7 +175,27 @@ final class TransitionBandAuditor {
 
             if (col.liveLoaded() && col.lightReady() && strictlyInsideCylindricalRd && hasSurface) {
                 if (topSlot == null) {
-                    if (surfaceInFrustum) {
+                    if (bestSlot != null
+                            && (slotLod[bestSlot] & 0xFF) >= 1
+                            && !col.topSurfaceL0Known()) {
+                        insideRdVramMacroCols++;
+                        if (colInFrustum) {
+                            inFrustumInsideRdVramMacroCols++;
+                        }
+                        defects.add(
+                                new FrameVramAuditAnalyzer.ColumnDefect(
+                                        col.chunkX(),
+                                        col.chunkZ(),
+                                        col.topNonAirSy(),
+                                        cheb,
+                                        true,
+                                        true,
+                                        slotLod[bestSlot] & 0xFF,
+                                        submittedSlot[bestSlot],
+                                        occludedSlot[bestSlot],
+                                        renderedPixels[bestSlot],
+                                        "INSIDE_RD_VRAM_MACRO_LOD"));
+                    } else if (surfaceInFrustum) {
                         missingCols++;
                         if (colInFrustum) {
                             inFrustumMissingCols++;

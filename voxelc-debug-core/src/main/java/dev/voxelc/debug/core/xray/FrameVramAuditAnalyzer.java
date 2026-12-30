@@ -1093,7 +1093,7 @@ public final class FrameVramAuditAnalyzer {
         double moatOuterRadiusBlocks =
                 Math.max(input.r0XzBlocks() + 64.0, (input.vanillaRdChunks() + 4) * 16.0);
         FrontierRayAuditor.Context frontierCtx =
-                (!checkProjectedMoats && invCamRelVp != null && !input.columns().isEmpty())
+                (invCamRelVp != null && !input.columns().isEmpty())
                         ? FrontierRayAuditor.buildContext(
                                 invCamRelVp,
                                 input,
@@ -1101,7 +1101,8 @@ public final class FrameVramAuditAnalyzer {
                                 anchorCz,
                                 colByKey,
                                 colMinLod,
-                                colMaxSy)
+                                colMaxSy,
+                                checkProjectedMoats ? moatOuterRadiusBlocks : 0.0)
                         : null;
         HoleScanResult holeScan =
                 scanInteriorSkyHolesAndMoats(

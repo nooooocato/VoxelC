@@ -76,6 +76,7 @@ public final class VclodSuperNodePageCache {
         private final List<VclodV5Codec.PageBeacon> beacons;
         private final PrimitiveLongObjectMap<IndexedSuperNode> byCanonicalKey;
         private final PrimitiveLongObjectMap<Integer> columnMaxDeltaPacked;
+        private final long[] occupiedLod2ChunkMask256 = new long[PyramidPageRecord.QUADRANT_COUNT];
         private final int nonEmptyNyMask;
         private final long estimatedBytes;
         private volatile long lastAccessNanos = System.nanoTime();
@@ -132,6 +133,25 @@ public final class VclodSuperNodePageCache {
                 long[] exactMask = ClipDerivedChildBuilder.computeExactCellMask4096(e);
                 eKeys[i] = ck;
                 eVals[i] = new IndexedSuperNode(e, preMap.get(ck), mask64, exactMask);
+                if (PackedNodeKey.nodeShift(ck) == 2) {
+                    int ox = PackedNodeKey.originSectionX(ck);
+                    int oz = PackedNodeKey.originSectionZ(ck);
+                    for (int lz = 0; lz < 4; lz++) {
+                        int cz = oz + lz;
+                        int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
+                        for (int lx = 0; lx < 4; lx++) {
+                            int cx = ox + lx;
+                            if (ClipDerivedChildBuilder.hasClippedQuadsInColumn(
+                                    e, exactMask, cx, cz)) {
+                                int q =
+                                        PyramidPageRecord.quadrantIndex(
+                                                cx >> VclodRegionDiskCache.REGION_SHIFT, rz);
+                                occupiedLod2ChunkMask256[q] |=
+                                        PyramidPageRecord.QuadrantData.colMaskBit(cx, cz);
+                            }
+                        }
+                    }
+                }
                 if (e.hasDeltaFields()) {
                     long colKey = packColKey(PackedNodeKey.nx(ck), PackedNodeKey.nz(ck));
                     int dxz = e.deltaXzU8() & 0xFF;
@@ -240,6 +260,20 @@ public final class VclodSuperNodePageCache {
                 }
             }
             return bytes;
+        }
+
+        /**
+         * O(1) wait-free per-chunk occupancy test for cached {@code LOD 2} super-node pages across
+         * all vertical {@code ny} slices.
+         */
+        public boolean hasLod2ChunkGeometry(int chunkX, int chunkZ) {
+            int q =
+                    PyramidPageRecord.quadrantIndex(
+                            chunkX >> VclodRegionDiskCache.REGION_SHIFT,
+                            chunkZ >> VclodRegionDiskCache.REGION_SHIFT);
+            return (occupiedLod2ChunkMask256[q]
+                            & PyramidPageRecord.QuadrantData.colMaskBit(chunkX, chunkZ))
+                    != 0L;
         }
 
         /** O(1) wait-free, zero-allocation lookup by canonical (tier-stripped) node key. */

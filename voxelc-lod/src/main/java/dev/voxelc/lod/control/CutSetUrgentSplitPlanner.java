@@ -178,7 +178,10 @@ final class CutSetUrgentSplitPlanner {
                 colDerived[0] += subDer[0];
             }
 
-            if (!allOk || colUploads.size() > remaining) {
+            if (!allOk
+                    || colUploads.size() > remaining
+                    || StagedAtomicColumnUploader.hasMixedActiveColumnLod(
+                            colPlanned, colReparents, cache)) {
                 for (int s = 0, sn = overlappingSlices.size(); s < sn; s++) {
                     PyramidResidencyCache.NodeEntry ov = overlappingSlices.get(s);
                     if (ov.state == PyramidResidencyCache.NodeResidencyState.ACTIVE
@@ -667,6 +670,24 @@ final class CutSetUrgentSplitPlanner {
                     }
                 }
 
+                if (colComplete
+                        && childShift == 0
+                        && hasNativeLod1Upload(colUploads)
+                        && hasActiveDerivedL1InColumn(
+                                sx,
+                                sz,
+                                camera.minSecY(),
+                                camera.maxSecY(),
+                                cache,
+                                hideSet,
+                                retireSet)) {
+                    colComplete = false;
+                }
+                if (colComplete
+                        && StagedAtomicColumnUploader.hasMixedActiveColumnLod(
+                                colPlanned, colReparents, cache)) {
+                    colComplete = false;
+                }
                 if (!colComplete) {
                     anyIncomplete = true;
                     if (!allowPartialColumns) {
@@ -864,6 +885,44 @@ final class CutSetUrgentSplitPlanner {
                 if (anc != null && anc.state == PyramidResidencyCache.NodeResidencyState.ACTIVE) {
                     return true;
                 }
+            }
+        }
+        return hasActiveDerivedL1InColumn(sx, sz, minSecY, maxSecY, cache, hideSet, retireSet);
+    }
+
+    private static boolean hasNativeLod1Upload(List<UploadTicket> uploads) {
+        for (int i = 0, n = uploads.size(); i < n; i++) {
+            UploadTicket ut = uploads.get(i);
+            if (!ut.derivedChild() && ut.lodLevel() == 1) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasActiveDerivedL1InColumn(
+            int sx,
+            int sz,
+            int minSecY,
+            int maxSecY,
+            PyramidResidencyCache cache,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet retireSet) {
+        if (cache.derivedEntries().isEmpty()) {
+            return false;
+        }
+        for (int sy = minSecY; sy <= maxSecY; sy++) {
+            long l1Tiered =
+                    PackedNodeKey.withTier(PackedNodeKey.packLod0(sx, sy, sz), ResidencyTier.L1_2M);
+            if ((retireSet != null && CutSetMaskSolver.containsKey(retireSet, l1Tiered))
+                    || (hideSet != null && CutSetMaskSolver.containsKey(hideSet, l1Tiered))) {
+                continue;
+            }
+            PyramidResidencyCache.NodeEntry e = cache.entry(l1Tiered);
+            if (e != null
+                    && e.state == PyramidResidencyCache.NodeResidencyState.ACTIVE
+                    && e.lodLevel > 1) {
+                return true;
             }
         }
         return false;

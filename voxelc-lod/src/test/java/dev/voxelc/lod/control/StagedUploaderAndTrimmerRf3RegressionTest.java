@@ -856,24 +856,7 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
 
                     @Override
                     public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) {
-                        VclodV5Codec.PageNodeEntry t = baseDs.cachedParentEntry(canonicalParentKey);
-                        int sy0 = PackedNodeKey.originSectionY(canonicalParentKey);
-                        int ext = PackedNodeKey.extentSections(canonicalParentKey);
-                        return new VclodV5Codec.PageNodeEntry(
-                                canonicalParentKey,
-                                (byte) 2,
-                                (byte) 0x0F,
-                                (byte) 0xF0,
-                                (short) 0x7FFF,
-                                (short) (sy0 * 16),
-                                (short) ((sy0 + ext) * 16),
-                                t.packedVoxelQuads(),
-                                t.macroCards16(),
-                                t.localBiomePalette(),
-                                new byte[0],
-                                false,
-                                0,
-                                0);
+                        return rekeyedParentEntry(baseDs, canonicalParentKey);
                     }
 
                     @Override
@@ -957,6 +940,7 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
         for (int i = 0; i < 6 && controller.pacingState().stagedUploader.hasActiveStage(); i++) {
             boolean wasActive = controller.pacingState().stagedUploader.hasActiveStage();
             controller.stepFrame(f++, refineCam, mask, ds);
+            assertNoMixedActiveMacroColumns(controller.cache());
             if (wasActive && !controller.pacingState().stagedUploader.hasActiveStage()) {
                 sawFlipWithDerivedPreserved = controller.cache().derivedEntries().size() > 0;
             }
@@ -973,6 +957,7 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
         // DERIVED slot to NATIVE LOD 1.
         for (int i = 0; i < 8; i++) {
             controller.stepFrame(f++, refineCam, mask, ds);
+            assertNoMixedActiveMacroColumns(controller.cache());
         }
 
         int checkedL1 = 0;
@@ -1051,7 +1036,7 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
 
                     @Override
                     public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) {
-                        return baseDs.cachedParentEntry(canonicalParentKey);
+                        return rekeyedParentEntry(baseDs, canonicalParentKey);
                     }
 
                     @Override
@@ -1375,7 +1360,7 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
 
                     @Override
                     public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) {
-                        return baseDs.cachedParentEntry(canonicalParentKey);
+                        return rekeyedParentEntry(baseDs, canonicalParentKey);
                     }
 
                     @Override
@@ -1617,7 +1602,7 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
 
                     @Override
                     public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) {
-                        return baseDs.cachedParentEntry(canonicalParentKey);
+                        return rekeyedParentEntry(baseDs, canonicalParentKey);
                     }
 
                     @Override
@@ -1781,7 +1766,7 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
 
                     @Override
                     public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) {
-                        return baseDs.cachedParentEntry(canonicalParentKey);
+                        return rekeyedParentEntry(baseDs, canonicalParentKey);
                     }
 
                     @Override
@@ -2211,5 +2196,451 @@ final class StagedUploaderAndTrimmerRf3RegressionTest {
         assertTrue(
                 capFailed.contains(l2Q0Old),
                 "Capacity failure must also reach L2_Q0 across full reverse-ordered L4 chain");
+    }
+
+    @Test
+    void derivedToNativeUpgradeIsColumnAtomicAcrossVerticalSlicesUnderFrameCap() {
+        PyramidResidencyCache cache = new PyramidResidencyCache();
+        for (int sx = 0; sx < 3; sx++) {
+            for (int sy = 0; sy < 4; sy++) {
+                long canon = PackedNodeKey.packLod0(sx, sy, 0);
+                long tk = PackedNodeKey.withTier(canon, ResidencyTier.L1_2M);
+                cache.registerResident(
+                        new UploadTicket(tk, 2, 0, false, true, false, 64, 0, 1L),
+                        PyramidResidencyCache.NO_PARENT,
+                        PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                        false,
+                        false);
+            }
+        }
+        // Columns sx=0 and sx=1 have all 4 vertical slices native-ready; sx=2 has sy=0 still
+        // pending async load while sy=1..3 are ready.
+        PyramidDataSource ds =
+                new PyramidDataSource() {
+                    @Override
+                    public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+                        int sx = PackedNodeKey.originSectionX(canonicalNodeKey);
+                        int sy = PackedNodeKey.originSectionY(canonicalNodeKey);
+                        return !(sx == 2 && sy == 0);
+                    }
+
+                    @Override
+                    public boolean isDataLoadPending(long canonicalNodeKey, ResidencyTier tier) {
+                        return PackedNodeKey.originSectionX(canonicalNodeKey) == 2
+                                && PackedNodeKey.originSectionY(canonicalNodeKey) == 0;
+                    }
+
+                    @Override
+                    public int deltaXzU8(long canonicalNodeKey) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int deltaYU8(long canonicalNodeKey) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return 64;
+                    }
+
+                    @Override
+                    public int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return 0;
+                    }
+
+                    @Override
+                    public dev.voxelc.lod.VclodV5Codec.PageNodeEntry cachedParentEntry(
+                            long canonicalParentKey) {
+                        return null;
+                    }
+                };
+        List<UploadTicket> uploads = new ArrayList<>();
+        List<CutSetMaskSolver.PlannedUpload> planned = new ArrayList<>();
+        boolean[] pending = {false};
+        CutSetCowReplacementPlanner.upgradeDerivedNodesToNative(
+                2L,
+                cache,
+                ds,
+                2,
+                new PrimitiveLongHashSet(4),
+                new PrimitiveLongHashSet(4),
+                new PrimitiveLongHashSet(4),
+                new ArrayList<>(),
+                uploads,
+                planned,
+                pending);
+
+        int[] counts = new int[3];
+        for (UploadTicket ut : uploads) {
+            counts[PackedNodeKey.originSectionX(PackedNodeKey.stripTier(ut.tieredNodeKey()))]++;
+        }
+        assertEquals(
+                0,
+                counts[2],
+                "Column sx=2 with pending sy=0 must NOT partially upgrade sy=1..3 into mixed LODs");
+        for (int sx = 0; sx < 2; sx++) {
+            assertTrue(
+                    counts[sx] == 0 || counts[sx] == 4,
+                    "Column sx="
+                            + sx
+                            + " must upgrade all 4 vertical slices atomically (got "
+                            + counts[sx]
+                            + ")");
+        }
+        assertTrue(
+                counts[0] == 4 || counts[1] == 4,
+                "First ready column must commit all 4 slices without starving under cap=2");
+        assertTrue(pending[0], "Deferred ready column and pending column must flag pendingWork");
+    }
+
+    @Test
+    void multiBatchStagedDerivedWithMidStageNativeArrivalNeverMixesColumnLods() {
+        PyramidDataSource baseDs = fullColumnDataSource();
+        boolean[] nativeL1Available = {false};
+        long[] dataRev = {1L};
+        PyramidDataSource ds =
+                new PyramidDataSource() {
+                    @Override
+                    public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+                        if (tier == ResidencyTier.L1_1M) {
+                            return false;
+                        }
+                        if (PackedNodeKey.nodeShift(canonicalNodeKey) == 0) {
+                            return nativeL1Available[0]
+                                    && baseDs.hasNodeData(canonicalNodeKey, tier);
+                        }
+                        return baseDs.hasNodeData(canonicalNodeKey, tier);
+                    }
+
+                    @Override
+                    public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
+                        return baseDs.hasNonEmptyTerrainInBounds(canonicalNodeKey);
+                    }
+
+                    @Override
+                    public int deltaXzU8(long canonicalNodeKey) {
+                        return baseDs.deltaXzU8(canonicalNodeKey);
+                    }
+
+                    @Override
+                    public int deltaYU8(long canonicalNodeKey) {
+                        return baseDs.deltaYU8(canonicalNodeKey);
+                    }
+
+                    @Override
+                    public int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return baseDs.estimatedVoxelQuads(canonicalNodeKey, tier);
+                    }
+
+                    @Override
+                    public int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return baseDs.estimatedGeneralQuads(canonicalNodeKey, tier);
+                    }
+
+                    @Override
+                    public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) {
+                        return rekeyedParentEntry(baseDs, canonicalParentKey);
+                    }
+
+                    @Override
+                    public long dataRevision() {
+                        return dataRev[0];
+                    }
+                };
+        ColumnEmptyMaskTable mask = new ColumnEmptyMaskTable();
+        NestedMonotoneResidencyController controller =
+                new NestedMonotoneResidencyController(newArena());
+        controller.pacingState().setSoftNonUrgentBudgetNanos(0L);
+        LodDesiredField.CameraFieldInput initCam =
+                new LodDesiredField.CameraFieldInput(
+                        8.0, 96.0, -80.0, 0.0, 0.0, 1.0, 70.0f, 70.0f, 720, 3.0f, 2, 28, false,
+                        1.0f, 12.0f, 2, -4, 7, false);
+        long f = 1L;
+        for (int i = 0; i < 32; i++) {
+            controller.stepFrame(f++, initCam, mask, ds);
+        }
+        LodDesiredField.CameraFieldInput refineCam =
+                new LodDesiredField.CameraFieldInput(
+                        8.0, 96.0, 120.0, 0.0, 0.0, 1.0, 70.0f, 70.0f, 720, 3.0f, 2, 14, false,
+                        1.0f, 12.0f, 2, -4, 7, false);
+        controller.setHostHorizSpeedMps(15.0);
+        controller.setFrameSolveBudgetNanos(
+                CutSetSolverPacingState.MAX_SHARED_WARM_SOLVE_BUDGET_NANOS, false);
+        controller.setCruiseSolverPhase(
+                CutSetSolverPacingState.CruiseSolverPhase.REFINE_AND_RETENTION);
+        for (int i = 0; i < 48 && !controller.pacingState().stagedUploader.hasActiveStage(); i++) {
+            controller.stepFrame(f++, refineCam, mask, ds);
+        }
+        assertTrue(controller.pacingState().stagedUploader.hasActiveStage());
+
+        // Native L1 arrives AFTER Batch 1 pre-upload while 2+ more staged pre-upload batches
+        // remain (reproduces exact 3-batch freecam-explore stop01/stop02 mixedLodCols=15/1!).
+        nativeL1Available[0] = true;
+        dataRev[0] = 2L;
+        for (int i = 0; i < 16; i++) {
+            controller.stepFrame(f++, refineCam, mask, ds);
+            assertNoMixedActiveMacroColumns(controller.cache());
+        }
+    }
+
+    @Test
+    void midLoopAsyncLod1LoadDuringRefineNeverEmitsMixedLodColumn() {
+        PyramidDataSource baseDs = fullColumnDataSource();
+        boolean[] refineStarted = {false};
+        int[] l1Probes = {0};
+        PyramidDataSource racyDs =
+                new PyramidDataSource() {
+                    @Override
+                    public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+                        if (tier == ResidencyTier.L1_1M) {
+                            return false;
+                        }
+                        if (PackedNodeKey.nodeShift(canonicalNodeKey) == 0) {
+                            // Simulates IO thread flipping isLod1RegionLoadedInRam mid-loop!
+                            return refineStarted[0]
+                                    && PackedNodeKey.originSectionY(canonicalNodeKey) >= 1
+                                    && baseDs.hasNodeData(canonicalNodeKey, tier);
+                        }
+                        return baseDs.hasNodeData(canonicalNodeKey, tier);
+                    }
+
+                    @Override
+                    public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
+                        return baseDs.hasNonEmptyTerrainInBounds(canonicalNodeKey);
+                    }
+
+                    @Override
+                    public int deltaXzU8(long canonicalNodeKey) {
+                        return baseDs.deltaXzU8(canonicalNodeKey);
+                    }
+
+                    @Override
+                    public int deltaYU8(long canonicalNodeKey) {
+                        return baseDs.deltaYU8(canonicalNodeKey);
+                    }
+
+                    @Override
+                    public int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return baseDs.estimatedVoxelQuads(canonicalNodeKey, tier);
+                    }
+
+                    @Override
+                    public int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return baseDs.estimatedGeneralQuads(canonicalNodeKey, tier);
+                    }
+
+                    @Override
+                    public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) {
+                        return rekeyedParentEntry(baseDs, canonicalParentKey);
+                    }
+                };
+        ColumnEmptyMaskTable mask = new ColumnEmptyMaskTable();
+        NestedMonotoneResidencyController controller =
+                new NestedMonotoneResidencyController(newArena());
+        controller.pacingState().setSoftNonUrgentBudgetNanos(0L);
+        LodDesiredField.CameraFieldInput initCam =
+                new LodDesiredField.CameraFieldInput(
+                        8.0, 96.0, -80.0, 0.0, 0.0, 1.0, 70.0f, 70.0f, 720, 3.0f, 2, 28, false,
+                        1.0f, 12.0f, 2, -4, 7, false);
+        long f = 1L;
+        for (int i = 0; i < 32; i++) {
+            controller.stepFrame(f++, initCam, mask, racyDs);
+        }
+        LodDesiredField.CameraFieldInput refineCam =
+                new LodDesiredField.CameraFieldInput(
+                        8.0, 96.0, 120.0, 0.0, 0.0, 1.0, 70.0f, 70.0f, 720, 3.0f, 2, 14, false,
+                        1.0f, 12.0f, 2, -4, 7, false);
+        refineStarted[0] = true;
+        for (int i = 0; i < 8; i++) {
+            controller.stepFrame(f++, refineCam, mask, racyDs);
+            assertNoMixedActiveMacroColumns(controller.cache());
+        }
+    }
+
+    @Test
+    void
+            derivedToNativeCowReplaceEmptyGeometryRetiresObsoleteDerivedSliceInsteadOfMixingColumnLods() {
+        PyramidDataSource baseDs = fullColumnDataSource();
+        long l2Tiered =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(2, 0, 0, 12), ResidencyTier.SUPER);
+        long l1Sy0 = PackedNodeKey.withTier(PackedNodeKey.packLod0(0, 0, 12), ResidencyTier.L1_2M);
+        long l1Sy1 = PackedNodeKey.withTier(PackedNodeKey.packLod0(0, 1, 12), ResidencyTier.L1_2M);
+
+        java.util.Set<Long> retiredInArena = new java.util.HashSet<>();
+        HorizonArenaPort selectiveEmptyArena =
+                new HorizonArenaPort() {
+                    @Override
+                    public ApplyResult applyDelta(CutSetDelta delta) {
+                        for (long rk : delta.retireKeys()) {
+                            retiredInArena.add(rk);
+                        }
+                        byte[] outcomes = new byte[delta.uploads().size()];
+                        int uploaded = 0;
+                        for (int i = 0; i < delta.uploads().size(); i++) {
+                            UploadTicket ut = delta.uploads().get(i);
+                            if (ut.replacesExistingSlot() && ut.tieredNodeKey() == l1Sy1) {
+                                outcomes[i] = ApplyResult.OUTCOME_EMPTY_GEOMETRY;
+                            } else {
+                                outcomes[i] = ApplyResult.OUTCOME_UPLOADED;
+                                uploaded++;
+                            }
+                        }
+                        return new ApplyResult(
+                                uploaded,
+                                delta.hideKeys().length,
+                                delta.unhideKeys().length,
+                                delta.retireKeys().length,
+                                0,
+                                outcomes,
+                                outcomes.length);
+                    }
+
+                    @Override
+                    public ArenaPressureSnapshot snapshotPressure(long frameIndex) {
+                        return new ArenaPressureSnapshot(
+                                frameIndex,
+                                0,
+                                100_000,
+                                0,
+                                100_000,
+                                10,
+                                4_096,
+                                0,
+                                100_000,
+                                0,
+                                100_000,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0.2);
+                    }
+
+                    @Override
+                    public int drainQuarantine(long completedFrameIndex) {
+                        return 0;
+                    }
+
+                    @Override
+                    public void resetForEpoch(long newWorldEpoch) {}
+                };
+
+        NestedMonotoneResidencyController controller =
+                new NestedMonotoneResidencyController(selectiveEmptyArena);
+        PyramidResidencyCache cache = controller.cache();
+        cache.registerResident(
+                ticket(l2Tiered, 2, 2),
+                PyramidResidencyCache.NO_PARENT,
+                PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                false,
+                false);
+        cache.registerResident(
+                new UploadTicket(l1Sy0, 2, 0, false, true, false, 8, 0, 1L),
+                l2Tiered,
+                PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                false,
+                false);
+        cache.registerResident(
+                new UploadTicket(l1Sy1, 2, 0, false, true, false, 8, 0, 1L),
+                l2Tiered,
+                PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                false,
+                false);
+
+        ColumnEmptyMaskTable mask = new ColumnEmptyMaskTable();
+        LodDesiredField.CameraFieldInput cam =
+                new LodDesiredField.CameraFieldInput(
+                        8.0, 96.0, 192.0, 0.0, 0.0, 1.0, 70.0f, 70.0f, 720, 3.0f, 2, 24, false,
+                        1.0f, 12.0f, 2, 0, 3, false);
+        controller.stepFrame(2L, cam, mask, baseDs);
+
+        assertFalse(
+                cache.isResident(l1Sy1),
+                "Obsolete DERIVED slice returning OUTCOME_EMPTY_GEOMETRY on COW native upgrade"
+                        + " must be retired from cache");
+        assertTrue(
+                retiredInArena.contains(l1Sy1),
+                "Obsolete DERIVED slice returning OUTCOME_EMPTY_GEOMETRY on COW native upgrade"
+                        + " must be retired from GPU arena");
+        assertNoMixedActiveMacroColumns(cache);
+    }
+
+    private static VclodV5Codec.PageNodeEntry rekeyedParentEntry(
+            PyramidDataSource baseDs, long canonicalParentKey) {
+        VclodV5Codec.PageNodeEntry t = baseDs.cachedParentEntry(canonicalParentKey);
+        int sy0 = PackedNodeKey.originSectionY(canonicalParentKey);
+        int ext = PackedNodeKey.extentSections(canonicalParentKey);
+        return new VclodV5Codec.PageNodeEntry(
+                canonicalParentKey,
+                (byte) 2,
+                (byte) 0x0F,
+                (byte) 0xF0,
+                (short) 0x7FFF,
+                (short) (sy0 * 16),
+                (short) ((sy0 + ext) * 16),
+                t.packedVoxelQuads(),
+                t.macroCards16(),
+                t.localBiomePalette(),
+                new byte[0],
+                false,
+                0,
+                0);
+    }
+
+    private static void assertNoMixedActiveMacroColumns(PyramidResidencyCache cache) {
+        PrimitiveLongLongMap lodByCol = new PrimitiveLongLongMap(64);
+        java.util.Map<Long, String> infoByCol = new java.util.HashMap<>();
+        for (PyramidResidencyCache.NodeSnapshot snap : cache.inspectAllResidentNodes()) {
+            if (snap.state() != PyramidResidencyCache.NodeResidencyState.ACTIVE
+                    || snap.lodLevel() <= 0) {
+                continue;
+            }
+            long canon = PackedNodeKey.stripTier(snap.tieredNodeKey());
+            int span = 1 << snap.nodeShift();
+            int x0 = PackedNodeKey.originSectionX(canon);
+            int y0 = PackedNodeKey.originSectionY(canon);
+            int z0 = PackedNodeKey.originSectionZ(canon);
+            String desc =
+                    "tier="
+                            + snap.tier()
+                            + " shift="
+                            + snap.nodeShift()
+                            + " lod="
+                            + snap.lodLevel()
+                            + " derived="
+                            + snap.derivedChild()
+                            + " origin=("
+                            + x0
+                            + ","
+                            + y0
+                            + ","
+                            + z0
+                            + ")";
+            for (int dz = 0; dz < span; dz++) {
+                for (int dx = 0; dx < span; dx++) {
+                    long ck = PackedNodeKey.columnKey(0, x0 + dx, z0 + dz);
+                    long prev = lodByCol.getOrDefault(ck, -1L);
+                    if (prev >= 0L) {
+                        assertEquals(
+                                prev,
+                                (long) snap.lodLevel(),
+                                "Horizontal column ("
+                                        + (x0 + dx)
+                                        + ","
+                                        + (z0 + dz)
+                                        + ") mixed ACTIVE macro LODs: first=["
+                                        + infoByCol.get(ck)
+                                        + "] vs second=["
+                                        + desc
+                                        + "]");
+                    } else {
+                        lodByCol.put(ck, snap.lodLevel());
+                        infoByCol.put(ck, desc);
+                    }
+                }
+            }
+        }
     }
 }

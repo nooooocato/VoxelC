@@ -166,6 +166,22 @@ final class VclodRegionScopeState {
         return page != null ? page.quadrantForRegion(regionX, regionZ) : null;
     }
 
+    int cachedLod2ColumnOccupancy(int chunkX, int chunkZ) {
+        VclodSuperNodePageCache.CachedSuperNodePage page =
+                superNodePages.get(VclodV5Codec.packPageKey(2, chunkX >> 4, chunkZ >> 4));
+        return page == null ? -1 : (page.hasLod2ChunkGeometry(chunkX, chunkZ) ? 1 : 0);
+    }
+
+    void flagUnpersistedIfMissingInCachedLod2(PyramidPageRecord page, int qIdx, int sx, int sz) {
+        PyramidPageRecord.QuadrantData qd = page.quadrant(qIdx);
+        if (qd.hasPreExistingDiskData
+                && !qd.persistedLod1ColMaskKnown
+                && !qd.fullLod1InRam
+                && cachedLod2ColumnOccupancy(sx, sz) == 0) {
+            page.markQuadrantUnpersisted(qIdx);
+        }
+    }
+
     Path pyramidDir() {
         return cacheDir.resolve("pyramid_v5");
     }

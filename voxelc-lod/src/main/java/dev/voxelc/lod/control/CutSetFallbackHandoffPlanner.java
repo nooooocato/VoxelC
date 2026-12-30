@@ -445,6 +445,9 @@ final class CutSetFallbackHandoffPlanner {
             slicePhysRem -= sliceUploads.size();
         }
 
+        if (StagedAtomicColumnUploader.hasMixedActiveColumnLod(colPlanned, colReparents, cache)) {
+            return 0;
+        }
         long rootColKey =
                 PackedNodeKey.columnKey(
                         rootShift,

@@ -214,7 +214,8 @@ public final class AdapterHorizonArenaPort implements HorizonArenaPort {
         int sz = PackedNodeKey.originSectionZ(canonical);
 
         if (ticket.derivedChild()) {
-            return buildDerivedChildPayload(source, canonical, tier, sx, sy, sz, frameIndex);
+            return buildDerivedChildPayload(
+                    source, canonical, tier, sx, sy, sz, ticket.lodLevel(), frameIndex);
         }
 
         VclodRegionDiskCache diskCache = source.diskCache();
@@ -294,11 +295,16 @@ public final class AdapterHorizonArenaPort implements HorizonArenaPort {
             int sx,
             int sy,
             int sz,
+            int targetLodLevel,
             long frameIndex) {
         int childShift = PackedNodeKey.nodeShift(canonicalChildKey);
         int startShift = childShift == 0 ? 2 : (childShift + 1);
+        boolean pinnedShift =
+                targetLodLevel >= startShift && targetLodLevel <= PackedNodeKey.MAX_NODE_SHIFT;
+        int minShift = pinnedShift ? targetLodLevel : startShift;
+        int maxShift = pinnedShift ? targetLodLevel : PackedNodeKey.MAX_NODE_SHIFT;
         boolean foundCachedParent = false;
-        for (int pShift = startShift; pShift <= PackedNodeKey.MAX_NODE_SHIFT; pShift++) {
+        for (int pShift = minShift; pShift <= maxShift; pShift++) {
             long parentCanonical = PackedNodeKey.fromSection(pShift, sx, sy, sz);
             VclodV5Codec.PageNodeEntry parentEntry =
                     source.findSuperNodeEntry(parentCanonical, false);

@@ -203,6 +203,105 @@ final class FrozenAuditProvenanceAndFarRingMoatRegressionTest {
     }
 
     @Test
+    void insideRdUnuploadedTopSectionOverMacroLodClassifiesAsInsideRdMacroNotMissingColumn() {
+        int w = 640;
+        int h = 360;
+        int slots = 16;
+        int rd = 8;
+        byte[] uFrame = buildUFrame(w, h, 0.0, 35.0, 70.0, slots);
+        byte[] metas = new byte[slots * SectionMetaLayout.BYTE_SIZE];
+        ByteBuffer mb = ByteBuffer.wrap(metas).order(ByteOrder.LITTLE_ENDIAN);
+        // Column (0, 4) has topNonAirSy=4, covered cleanly at sy=3 by LOD 2 (no L2 geometry in
+        // sy=4 yet because sy=4 only holds thin foliage/surface tip).
+        writeMeta(mb, 1, 0, 3, 4, 16, 2, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        // Solid sunlit terrain pixels across viewport (0 sky holes).
+        int tilesX = (w + 31) >>> 5;
+        int tilesY = (h + 31) >>> 5;
+        byte[] visBytes = new byte[tilesX * tilesY * 1024 * VisBuffer64.BYTE_SIZE];
+        ByteBuffer vb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
+        byte[] trans = new byte[w * h * 4];
+        long vis = VisBuffer64.pack(0.5f, PrimId.packStaticVoxel40(1, 1));
+        for (int sy = 0; sy < h; sy++) {
+            int gpuY = h - 1 - sy;
+            for (int x = 0; x < w; x++) {
+                vb.putLong(VisBuffer64.tileSubblockIndex(x, gpuY, w) * VisBuffer64.BYTE_SIZE, vis);
+                int off = (gpuY * w + x) * 4;
+                trans[off] = 90;
+                trans[off + 1] = (byte) 150;
+                trans[off + 2] = 90;
+                trans[off + 3] = (byte) 255;
+            }
+        }
+        CaptureSnapshot snap = makeSnapshot("macro_top_sy", w, h, uFrame, metas, visBytes, trans);
+
+        // Case A: topSurfaceL0Known=false (L0 not yet uploaded during 75 m/s flight) ->
+        // must classify as INSIDE_RD_VRAM_MACRO_LOD (0 missingColumns, raw passed=false so settled
+        // audits still fail!).
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> pendingL0Cols =
+                List.of(
+                        new FrameVramAuditAnalyzer.ColumnAuditInfo(
+                                0, 4, 4, true, true, true, 0, false, false, false, true));
+        FrameVramAuditAnalyzer.AuditReport pendingRep =
+                FrameVramAuditAnalyzer.analyze(
+                        new FrameVramAuditAnalyzer.AuditInput(
+                                snap,
+                                8.0,
+                                175.0,
+                                8.0,
+                                rd,
+                                144.0,
+                                slots,
+                                pendingL0Cols,
+                                -1,
+                                null,
+                                false,
+                                null,
+                                false,
+                                true));
+        assertEquals(
+                0,
+                pendingRep.transitionBand().missingColumns(),
+                "Unuploaded topSy over resident LOD 2 bestSlot must classify as"
+                        + " INSIDE_RD_VRAM_MACRO_LOD rather than MISSING_TOP_SURFACE_SECTION: "
+                        + pendingRep.transitionBand());
+        assertEquals(1, pendingRep.transitionBand().insideRdVramMacroColumns());
+        assertFalse(
+                pendingRep.passed(),
+                "Raw frame audit must still report passed=false so settled audits fail on"
+                        + " INSIDE_RD_VRAM_MACRO_LOD");
+
+        // Case B (positive control): topSurfaceL0Known=true -> L0 claimed topSy uploaded, yet
+        // topSlot is null -> MUST still fail as MISSING_TOP_SURFACE_SECTION_IN_VRAM!
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> knownL0Cols =
+                List.of(
+                        new FrameVramAuditAnalyzer.ColumnAuditInfo(
+                                0, 4, 4, true, true, true, 0, true, false, true, true));
+        FrameVramAuditAnalyzer.AuditReport knownRep =
+                FrameVramAuditAnalyzer.analyze(
+                        new FrameVramAuditAnalyzer.AuditInput(
+                                snap,
+                                8.0,
+                                175.0,
+                                8.0,
+                                rd,
+                                144.0,
+                                slots,
+                                knownL0Cols,
+                                -1,
+                                null,
+                                false,
+                                null,
+                                false,
+                                true));
+        assertEquals(
+                1,
+                knownRep.transitionBand().missingColumns(),
+                "Column with topSurfaceL0Known=true and null topSlot must still fail"
+                        + " missingColumns");
+        assertFalse(knownRep.passed());
+    }
+
+    @Test
     void missingBakedLod2RingAtCheb22To36FailsSeamMoatEvenOutsideShorterColumnScanEnvelope() {
         int w = 640;
         int h = 360;
@@ -523,6 +622,190 @@ final class FrozenAuditProvenanceAndFarRingMoatRegressionTest {
                 crackRep.interiorSkyHolePixelCount() > 0,
                 "True interior overhead bedrock crack MUST still fail holePx > 0: " + crackRep);
         assertFalse(crackRep.passed(), "True interior bedrock crack must fail audit");
+    }
+
+    @Test
+    void checkUnbakedMoatsWaivesFarVirginBayOverPartialL2WhileFailingNearTrailAndBakedL2Gaps() {
+        int w = 640;
+        int h = 360;
+        int slots = 512;
+        int rd = 8;
+        // Camera at (8, 175, 8) looking +Z at pitch=15 deg down:
+        // Sky gap at x=245..394, y=170..194 pierces cz=23..33 (cheb=23..33, far beyond RD+4=12),
+        // overlapped by partially-baked L2 super-nodes (shift=2) covering cz=24..35 while exact
+        // column scan (columnScanRadius=48) proves cz=22..36 has hasVclodData=false (virgin bay!).
+        byte[] uFrame = buildUFrame(w, h, 0.0, 15.0, 70.0, slots);
+        byte[] metas = new byte[slots * SectionMetaLayout.BYTE_SIZE];
+        ByteBuffer mb = ByteBuffer.wrap(metas).order(ByteOrder.LITTLE_ENDIAN);
+        int s = 1;
+        for (int cz = 0; cz <= 8; cz++) {
+            for (int cx = -6; cx <= 6; cx++) {
+                writeMeta(mb, s++, cx, 4, cz, 16, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+            }
+        }
+        for (int cz = 9; cz <= 21; cz++) {
+            for (int cx = -6; cx <= 6; cx++) {
+                writeMeta(mb, s++, cx, 4, cz, 16, 1, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+            }
+        }
+        // Partially-baked L2 super-nodes overlap cz=24..35 (causing colMinLod=2 in virgin bay!).
+        int l2Slot = s;
+        for (int cz = 24; cz <= 32; cz += 4) {
+            for (int cx = -8; cx <= 4; cx += 4) {
+                writeMeta(
+                        mb,
+                        s++,
+                        cx,
+                        0,
+                        cz,
+                        16,
+                        2,
+                        SectionMetaLayout.FLAG_ACTIVE
+                                | (2 << SectionMetaLayout.NODE_SHIFT_BIT_OFFSET),
+                        0xF0);
+            }
+        }
+        for (int cx = -16; cx <= 8; cx += 8) {
+            writeMeta(
+                    mb,
+                    s++,
+                    cx,
+                    0,
+                    40,
+                    16,
+                    3,
+                    SectionMetaLayout.FLAG_ACTIVE | (3 << SectionMetaLayout.NODE_SHIFT_BIT_OFFSET),
+                    0xF0);
+        }
+        CaptureSnapshot baySnap = buildMoatSnapshot(w, h, uFrame, metas, 1, l2Slot);
+
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> virginBayCols = new ArrayList<>();
+        for (int cz = 0; cz <= 21; cz++) {
+            for (int cx = -6; cx <= 6; cx++) {
+                virginBayCols.add(
+                        new FrameVramAuditAnalyzer.ColumnAuditInfo(
+                                cx, cz, 4, cz <= 8, cz <= 8, true, 0, cz <= 8));
+            }
+        }
+        // Under checkUnbakedMoats=true with columnScanRadius=48, far virgin bay (cz=22..36 has NO
+        // hasVclodData and is strictly outside RD+4 moat radius) MUST be waived cleanly!
+        FrameVramAuditAnalyzer.AuditReport virginBayRep =
+                FrameVramAuditAnalyzer.analyze(
+                        new FrameVramAuditAnalyzer.AuditInput(
+                                baySnap,
+                                8.0,
+                                175.0,
+                                8.0,
+                                rd,
+                                144.0,
+                                slots,
+                                virginBayCols,
+                                -1,
+                                null,
+                                false,
+                                null,
+                                true,
+                                false,
+                                8.0,
+                                175.0,
+                                8.0,
+                                48));
+        assertTrue(
+                virginBayRep.passed(),
+                "Far virgin bay inside partially-baked L2 under checkUnbakedMoats=true must pass: "
+                        + virginBayRep);
+        assertEquals(0, virginBayRep.interiorSkyHolePixelCount());
+        assertEquals(0, virginBayRep.seamMoatSkyPixelCount());
+
+        // Enclosed bay test: add baked far wall at cz=37..47 behind the virgin bay so grazing rays
+        // cross y=62.89 inside virgin cz=22..36 and reach surfaceFloorY=48 inside the baked wall!
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> enclosedBayCols =
+                new ArrayList<>(virginBayCols);
+        for (int cz = 37; cz <= 47; cz++) {
+            for (int cx = -16; cx <= 16; cx++) {
+                enclosedBayCols.add(
+                        new FrameVramAuditAnalyzer.ColumnAuditInfo(
+                                cx,
+                                cz,
+                                WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y,
+                                false,
+                                false,
+                                true,
+                                0,
+                                false));
+            }
+        }
+        FrameVramAuditAnalyzer.AuditReport enclosedBayRep =
+                FrameVramAuditAnalyzer.analyze(
+                        new FrameVramAuditAnalyzer.AuditInput(
+                                baySnap,
+                                8.0,
+                                175.0,
+                                8.0,
+                                rd,
+                                144.0,
+                                slots,
+                                enclosedBayCols,
+                                -1,
+                                null,
+                                false,
+                                null,
+                                true,
+                                false,
+                                8.0,
+                                175.0,
+                                8.0,
+                                48));
+        assertTrue(
+                enclosedBayRep.passed(),
+                "Enclosed virgin ocean bay backed by distant baked L3 wall must still pass: "
+                        + enclosedBayRep);
+
+        // Negative control: if cz=22..36 actually HAS persisted .vclod5 data (hasVclodData=true)
+        // missing from VRAM (e.g. broken L2 ring), checkUnbakedMoats=true MUST still fail!
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> bakedGapCols = new ArrayList<>(virginBayCols);
+        for (int cz = 22; cz <= 36; cz++) {
+            for (int cx = -8; cx <= 8; cx++) {
+                bakedGapCols.add(
+                        new FrameVramAuditAnalyzer.ColumnAuditInfo(
+                                cx,
+                                cz,
+                                WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y,
+                                false,
+                                false,
+                                true,
+                                0,
+                                false));
+            }
+        }
+        FrameVramAuditAnalyzer.AuditReport bakedGapRep =
+                FrameVramAuditAnalyzer.analyze(
+                        new FrameVramAuditAnalyzer.AuditInput(
+                                baySnap,
+                                8.0,
+                                175.0,
+                                8.0,
+                                rd,
+                                144.0,
+                                slots,
+                                bakedGapCols,
+                                -1,
+                                null,
+                                false,
+                                null,
+                                true,
+                                false,
+                                8.0,
+                                175.0,
+                                8.0,
+                                48));
+        assertFalse(
+                bakedGapRep.passed(),
+                "Baked far-ring gap (hasVclodData=true) must still fail under"
+                        + " checkUnbakedMoats=true");
+        assertTrue(
+                bakedGapRep.interiorSkyHolePixelCount() + bakedGapRep.seamMoatSkyPixelCount()
+                        >= 3750);
     }
 
     private static byte[] buildUFrame(

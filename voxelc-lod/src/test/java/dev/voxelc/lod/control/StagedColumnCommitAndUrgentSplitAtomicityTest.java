@@ -1637,6 +1637,11 @@ final class StagedColumnCommitAndUrgentSplitAtomicityTest {
                     }
 
                     @Override
+                    public boolean isSuperNodePageDirty(long canonicalSuperKey) {
+                        return true;
+                    }
+
+                    @Override
                     public int deltaXzU8(long canonicalNodeKey) {
                         return 0;
                     }

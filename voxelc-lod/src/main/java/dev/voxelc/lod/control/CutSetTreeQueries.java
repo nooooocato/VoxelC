@@ -76,6 +76,13 @@ final class CutSetTreeQueries {
                                         cache,
                                         null,
                                         null,
+                                        retireSet)
+                                || CutSetFallbackHandoffPlanner.isConfirmedEmptyRolledUpSuperSlice(
+                                        root.canonicalKey,
+                                        camera,
+                                        rootShift,
+                                        cache,
+                                        dataSource,
                                         retireSet))) {
                     if (evictRoots == null) {
                         evictRoots = new ArrayList<>(4);

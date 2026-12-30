@@ -37,45 +37,25 @@ public final class CutSetSolverPacingState {
     static final long DORMANT_RECONCILE_BUDGET_NANOS = 100_000L;
     static final long DERIVED_UPGRADE_BUDGET_NANOS = 80_000L;
 
-    /**
-     * Minimum guaranteed structural scan floor ({@code 50 us}) when warm deadline expired before
-     * refine scan.
-     */
+    /** Minimum guaranteed structural scan floor ({@code 50 us}) after warm deadline expiry. */
     static final long EXPIRED_REFINE_SCAN_FLOOR_NANOS = 50_000L;
 
-    /**
-     * Bounded probe ceiling ({@code 80 us}) for committing >= 1 structural refine group after warm
-     * deadline expiry.
-     */
+    /** Bounded probe ceiling ({@code 80 us}) for >= 1 structural refine group past deadline. */
     static final long EXPIRED_REFINE_COMMIT_FLOOR_NANOS = 80_000L;
 
-    /**
-     * Consecutive deadline-deferred refine frames before unlocking one bounded anti-livelock
-     * forward-progress pass.
-     */
+    /** Consecutive deadline-deferred refine frames before unlocking bounded progress pass. */
     static final int MAX_CONSECUTIVE_REFINE_BUDGET_DEFERRALS = 3;
 
-    /**
-     * Shared total warm-frame solve ceiling ({@code 220 us}) across all non-urgent phases combined.
-     */
+    /** Shared total warm-frame solve ceiling ({@code 220 us}) across non-urgent phases. */
     public static final long MAX_SHARED_WARM_SOLVE_BUDGET_NANOS = 220_000L;
 
-    /**
-     * Shared total post-teleport grace solve ceiling ({@code 1000 us}) preventing multi-ms teleport
-     * spikes without starving VVL catchup.
-     */
+    /** Shared total post-teleport grace ceiling ({@code 1000 us}) preventing multi-ms spikes. */
     public static final long MAX_TELEPORT_SOLVE_BUDGET_NANOS = 1_000_000L;
 
-    /**
-     * Minimum guaranteed scan budget ({@code 100 us}) for mandatory ring refinement during fast
-     * flight.
-     */
+    /** Minimum guaranteed scan budget ({@code 100 us}) for mandatory fast-flight refine. */
     static final long FAST_FLIGHT_MIN_REFINE_SCAN_BUDGET_NANOS = 100_000L;
 
-    /**
-     * Minimum guaranteed commit budget ({@code 120 us}) for mandatory ring refinement during fast
-     * flight.
-     */
+    /** Minimum guaranteed commit budget ({@code 120 us}) for mandatory fast-flight refine. */
     static final long FAST_FLIGHT_MIN_REFINE_COMMIT_BUDGET_NANOS = 120_000L;
 
     /** Calm-cruise 2-phase solver split across alternating {@code SOLVER_ONLY} ticks. */
@@ -200,7 +180,7 @@ public final class CutSetSolverPacingState {
 
     // Super-node in-place refresh state
     private boolean hasSuperRefreshState;
-    private long lastSuperRefreshDataRevision;
+    private long lastSuperRefreshDataRevision = Long.MIN_VALUE;
     private boolean superRefreshPendingLoad;
     private long superRefreshPendingReadableVer = Long.MIN_VALUE;
     private long superRefreshStartedForRev = Long.MIN_VALUE;
@@ -266,6 +246,10 @@ public final class CutSetSolverPacingState {
     /** Clears all pacing windows and counters (e.g. on world/dimension epoch reset). */
     public void reset() {
         invalidate();
+        lastSuperRefreshDataRevision = Long.MIN_VALUE;
+        superRefreshPendingLoad = false;
+        superRefreshPendingReadableVer = Long.MIN_VALUE;
+        superRefreshStartedForRev = Long.MIN_VALUE;
         stagedUploader.reset();
         expandedSolveCeiling = false;
         cruiseSolverPhase = CruiseSolverPhase.FULL;
@@ -311,9 +295,7 @@ public final class CutSetSolverPacingState {
         deferredL0UrgentKeys.clear();
         hasPrevL0Bounds = false;
         hasSuperRefreshState = false;
-        superRefreshPendingLoad = false;
-        superRefreshPendingReadableVer = Long.MIN_VALUE;
-        superRefreshStartedForRev = Long.MIN_VALUE;
+        lastSuperRefreshDataRevision = Long.MIN_VALUE;
         hasCoarsenState = false;
         lastCoarsenTruncated = false;
         coarsenDirtyAfterSuperRefresh = false;
@@ -1238,6 +1220,11 @@ public final class CutSetSolverPacingState {
 
     private boolean needsSuperRefreshRevision(
             long dataRev, long readableVer, boolean dataRevisionChanged) {
+        if (superRefreshPendingLoad
+                && readableVer == superRefreshPendingReadableVer
+                && (dataRev <= 0L || dataRev == superRefreshStartedForRev)) {
+            return false;
+        }
         return (superRefreshPendingLoad && readableVer != superRefreshPendingReadableVer)
                 || (!hasSuperRefreshState
                         && !superRefreshPendingLoad

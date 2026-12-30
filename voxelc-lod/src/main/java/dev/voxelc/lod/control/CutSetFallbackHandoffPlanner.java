@@ -19,6 +19,50 @@ final class CutSetFallbackHandoffPlanner {
     private CutSetFallbackHandoffPlanner() {}
 
     /**
+     * Returns {@code true} iff an out-of-{@code R1 + 24 m} standalone fallback {@code L1_2M}
+     * section sits inside a clean, confirmed-empty rolled-up {@code L2} slice whose horizontal
+     * column already has a super-pyramid (preventing premature eviction in pure-{@code L1} worlds).
+     */
+    static boolean isConfirmedEmptyRolledUpSuperSlice(
+            long canonicalSecKey,
+            LodDesiredField.CameraFieldInput camera,
+            int rootShift,
+            PyramidResidencyCache cache,
+            PyramidDataSource dataSource,
+            PrimitiveLongHashSet retireSet) {
+        if (rootShift < 2 || camera == null || dataSource == null) {
+            return false;
+        }
+        int sx = PackedNodeKey.originSectionX(canonicalSecKey);
+        int sy = PackedNodeKey.originSectionY(canonicalSecKey);
+        int sz = PackedNodeKey.originSectionZ(canonicalSecKey);
+        long l2Canon = PackedNodeKey.fromSection(2, sx, sy, sz);
+        if (dataSource.isSuperNodePageDirty(l2Canon)
+                || dataSource.hasNonEmptyTerrainInBounds(l2Canon)
+                || dataSource.isDataLoadPending(l2Canon, ResidencyTier.SUPER)) {
+            return false;
+        }
+        int l2Nx = sx >> 2;
+        int l2Nz = sz >> 2;
+        int ownL2Ny = sy >> 2;
+        int minL2Ny = camera.minSecY() >> 2;
+        int maxL2Ny = camera.maxSecY() >> 2;
+        for (int ny = minL2Ny; ny <= maxL2Ny; ny++) {
+            if (ny == ownL2Ny) {
+                continue;
+            }
+            long sibL2Canon = PackedNodeKey.pack(2, l2Nx, l2Nz, ny);
+            long sibL2Tiered = PackedNodeKey.withTier(sibL2Canon, ResidencyTier.SUPER);
+            if (((retireSet == null || !CutSetMaskSolver.containsKey(retireSet, sibL2Tiered))
+                            && cache.entry(sibL2Tiered) != null)
+                    || dataSource.hasNonEmptyTerrainInBounds(sibL2Canon)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Returns {@code true} iff {@code canonicalSuperKey} is past its coarsen hysteresis threshold
      * ({@code desiredLod >= superLod && dist > ringRadius(superLod - 1) + 24 m}), has zero live
      * {@code L0} overlap, has native super-node data ready, and covers every non-retired fallback

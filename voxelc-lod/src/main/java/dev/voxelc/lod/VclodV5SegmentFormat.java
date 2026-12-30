@@ -38,6 +38,9 @@ public final class VclodV5SegmentFormat {
     /** Trailing 4-byte CRC32 covering {@code [4 .. RECORD_HEADER_TOTAL_BYTES + compLen)}. */
     public static final int RECORD_TRAILER_BYTES = 4;
 
+    /** First geometry epoch whose append-segment records include the 4-byte trailing CRC32. */
+    public static final int TRAILER_CRC_MIN_GEOMETRY_EPOCH = 5;
+
     /** Canonical append-segment filename prefix. */
     public static final String PACK_FILE_PREFIX = "pack_";
 

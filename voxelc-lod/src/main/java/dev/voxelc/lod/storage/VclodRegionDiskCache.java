@@ -1653,10 +1653,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return flushed;
     }
 
-    /**
-     * Loads all persisted {@code pyramid_v5} entries belonging to region {@code (regionX, regionZ)}
-     * directly from disk.
-     */
+    /** Loads persisted {@code pyramid_v5} entries for {@code (regionX, regionZ)} from disk. */
     public List<VclodCodec.RegionEntry> loadRegion(int regionX, int regionZ) {
         return pageDecoder.readRegionEntriesDirect(this.activeScope, regionX, regionZ);
     }
@@ -1667,6 +1664,10 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     public int pendingDirtyRegionCount() {
         return activeScope.countNonBackpressureDirtyQuadrants();
+    }
+
+    public int pendingCoarsenBlockingPageCount() {
+        return 0;
     }
 
     boolean isSyncEditPendingInPageForTest(int pageX, int pageZ) {

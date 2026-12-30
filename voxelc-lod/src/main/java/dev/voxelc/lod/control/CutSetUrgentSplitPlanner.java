@@ -246,7 +246,7 @@ final class CutSetUrgentSplitPlanner {
      * so {@link #fillMissingSubCells} never mixes an {@code ACTIVE} coarse slice with a split fine
      * slice.
      */
-    static PrimitiveLongHashSet collectSubColumnForcedSplits(
+    private static PrimitiveLongHashSet collectSubColumnForcedSplits(
             int subSx,
             int subSz,
             int childShift,
@@ -407,6 +407,7 @@ final class CutSetUrgentSplitPlanner {
                 colHandoffRetires.clear();
                 colDerived[0] = 0;
                 boolean colComplete = true;
+                boolean colDidDirectCoarseHandoff = false;
                 int colBudget = budget - localUploads.size();
 
                 for (int sy = y0 + ext - step; sy >= y0; sy -= step) {
@@ -506,6 +507,7 @@ final class CutSetUrgentSplitPlanner {
                                 colUploads,
                                 colPlanned,
                                 colHandoffRetires);
+                        colDidDirectCoarseHandoff = true;
                         continue;
                     }
                     if ((cov == CutSetMaskSolver.L0Coverage.PARTIAL || hasFallback || forceSplit)
@@ -679,6 +681,33 @@ final class CutSetUrgentSplitPlanner {
                     }
                 }
 
+                if (colComplete
+                        && colDidDirectCoarseHandoff
+                        && childShift > 0
+                        && !CutSetFallbackHandoffPlanner.stageSiblingNyDirectCoarseHandoffs(
+                                parent.nodeShift,
+                                sx,
+                                sz,
+                                y0,
+                                ext,
+                                childShift,
+                                childTier,
+                                childLod,
+                                frameIndex,
+                                camera,
+                                radii,
+                                mask,
+                                dataSource,
+                                cache,
+                                colBudget,
+                                uploadedKeySet,
+                                hideSet,
+                                retireSet,
+                                colUploads,
+                                colPlanned,
+                                colHandoffRetires)) {
+                    colComplete = false;
+                }
                 if (colComplete
                         && ColumnLodAtomicityGuard.hasExternalColumnLodConflict(
                                 colPlanned,

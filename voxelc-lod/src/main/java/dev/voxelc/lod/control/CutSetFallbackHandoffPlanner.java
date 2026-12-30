@@ -698,6 +698,100 @@ final class CutSetFallbackHandoffPlanner {
         }
     }
 
+    /**
+     * Coordinates vertical sibling-{@code ny} direct coarse fallback handoffs across {@code
+     * camera.minSecY()..camera.maxSecY()} so all fallback {@code L1_2M} slices in a sub-column
+     * retire atomically in one frame (or defer cleanly if any sibling {@code ny} is not ready).
+     */
+    static boolean stageSiblingNyDirectCoarseHandoffs(
+            int parentShift,
+            int sx,
+            int sz,
+            int parentY0,
+            int parentExt,
+            int childShift,
+            ResidencyTier childTier,
+            int childLod,
+            long frameIndex,
+            LodDesiredField.CameraFieldInput camera,
+            LodDesiredField.BaselineRingRadii radii,
+            ColumnEmptyMaskView mask,
+            PyramidDataSource dataSource,
+            PyramidResidencyCache cache,
+            int colBudget,
+            PrimitiveLongHashSet uploadedKeySet,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet retireSet,
+            List<UploadTicket> colUploads,
+            List<CutSetMaskSolver.PlannedUpload> colPlanned,
+            List<CutSetMaskSolver.PlannedHandoffRetire> colHandoffRetires) {
+        int step = 1 << childShift;
+        int childNx = Math.floorDiv(sx, step);
+        int childNz = Math.floorDiv(sz, step);
+        int minNy = Math.floorDiv(camera.minSecY(), step);
+        int maxNy = Math.floorDiv(camera.maxSecY(), step);
+        for (int ny = maxNy; ny >= minNy; ny--) {
+            int sibSy = ny * step;
+            if (sibSy >= parentY0 && sibSy < parentY0 + parentExt) {
+                continue;
+            }
+            long sibChildCanon = PackedNodeKey.pack(childShift, childNx, childNz, ny);
+            long sibChildTiered = PackedNodeKey.withTier(sibChildCanon, childTier);
+            if ((cache.isResident(sibChildTiered) && !retireSet.contains(sibChildTiered))
+                    || uploadedKeySet.contains(sibChildTiered)) {
+                continue;
+            }
+            if (!CutSetTreeQueries.hasNonRetiredFallbackRootInBounds(
+                    sibChildCanon, cache, retireSet)) {
+                continue;
+            }
+            if (colUploads.size() >= colBudget || cache.isInQuarantine(sibChildTiered)) {
+                return false;
+            }
+            long sibParentTiered =
+                    PackedNodeKey.withTier(
+                            PackedNodeKey.fromSection(parentShift, sx, sibSy, sz),
+                            ResidencyTier.SUPER);
+            PyramidResidencyCache.NodeEntry sibParent = cache.entry(sibParentTiered);
+            if (sibParent == null
+                    || sibParent.state != PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN
+                    || retireSet.contains(sibParentTiered)
+                    || hideSet.contains(sibParentTiered)) {
+                return false;
+            }
+            CutSetMaskSolver.L0Coverage sibCov =
+                    CutSetMaskSolver.classifyL0Coverage(sibChildCanon, mask, dataSource);
+            if (sibCov != CutSetMaskSolver.L0Coverage.NONE
+                    || !canDirectCoarseHandoff(
+                            sibChildCanon,
+                            childLod,
+                            sibCov,
+                            camera,
+                            radii,
+                            cache,
+                            dataSource,
+                            retireSet)) {
+                return false;
+            }
+            stageDirectCoarseChild(
+                    sibChildCanon,
+                    sibChildTiered,
+                    childTier,
+                    childLod,
+                    childShift,
+                    sibParentTiered,
+                    frameIndex,
+                    true,
+                    cache,
+                    dataSource,
+                    retireSet,
+                    colUploads,
+                    colPlanned,
+                    colHandoffRetires);
+        }
+        return true;
+    }
+
     static boolean collectRecursiveSplitForBootstrap(
             long parentTieredKey,
             long parentCanonicalKey,

@@ -74,36 +74,14 @@ final class ColumnLodAtomicityGuard {
                 }
             }
         }
-        if (colReparents != null && cache != null) {
-            for (int i = 0, n = colReparents.size(); i < n; i++) {
-                PyramidResidencyCache.NodeEntry e =
-                        cache.entry(colReparents.get(i).childTieredKey());
-                if (e == null
-                        || e.lodLevel <= 0
-                        || isHiddenOrRetired(e.tieredKey, hideSet, retireSet, excl)
-                        || !isActiveOrUnhiding(e, unhideSet)) {
-                    continue;
-                }
-                if (recordColumnLodConflict(lodByCol, e.canonicalKey, e.nodeShift, e.lodLevel)) {
-                    return true;
-                }
-                anyActive = true;
-            }
-        }
-        if (!anyActive) {
-            return false;
-        }
-        if (hasSameFrameUploadConflict(
-                        lodByCol, sameFramePlannedUploads, true, hideSet, retireSet, excl)
-                || hasSameFrameUploadConflict(
-                        lodByCol, sameFrameStagedCommits, false, hideSet, retireSet, excl)) {
-            return true;
-        }
-        return hasCacheColumnLodConflict(
+        return hasReparentOrExternalConflict(
                 lodByCol,
+                anyActive,
                 colPlanned,
                 colReparents,
                 null,
+                sameFramePlannedUploads,
+                sameFrameStagedCommits,
                 cache,
                 hideSet,
                 unhideSet,
@@ -164,10 +142,38 @@ final class ColumnLodAtomicityGuard {
                 anyActive = true;
             }
         }
-        if (groupReparents != null && cache != null) {
-            for (int i = 0, n = groupReparents.size(); i < n; i++) {
-                PyramidResidencyCache.NodeEntry e =
-                        cache.entry(groupReparents.get(i).childTieredKey());
+        return hasReparentOrExternalConflict(
+                lodByCol,
+                anyActive,
+                groupPlanned,
+                groupReparents,
+                stagedEmptyKeys,
+                sameFramePlannedUploads,
+                sameFrameStagedCommits,
+                cache,
+                hideSet,
+                unhideSet,
+                retireSet,
+                excl);
+    }
+
+    private static boolean hasReparentOrExternalConflict(
+            PrimitiveLongLongMap lodByCol,
+            boolean anyActiveInPlanned,
+            List<CutSetMaskSolver.PlannedUpload> planned,
+            List<CutSetMaskSolver.PlannedReparent> reparents,
+            PrimitiveLongHashSet skipPlannedKeys,
+            List<CutSetMaskSolver.PlannedUpload> sameFramePlannedUploads,
+            List<CutSetMaskSolver.PlannedUpload> sameFrameStagedCommits,
+            PyramidResidencyCache cache,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
+            PrimitiveLongHashSet retireSet,
+            LocalExclusions excl) {
+        boolean anyActive = anyActiveInPlanned;
+        if (reparents != null && cache != null) {
+            for (int i = 0, n = reparents.size(); i < n; i++) {
+                PyramidResidencyCache.NodeEntry e = cache.entry(reparents.get(i).childTieredKey());
                 if (e == null
                         || e.lodLevel <= 0
                         || isHiddenOrRetired(e.tieredKey, hideSet, retireSet, excl)
@@ -191,9 +197,9 @@ final class ColumnLodAtomicityGuard {
         }
         return hasCacheColumnLodConflict(
                 lodByCol,
-                groupPlanned,
-                groupReparents,
-                stagedEmptyKeys,
+                planned,
+                reparents,
+                skipPlannedKeys,
                 cache,
                 hideSet,
                 unhideSet,
@@ -366,17 +372,12 @@ final class ColumnLodAtomicityGuard {
         if (!probedHoriz.add(horizKey)) {
             return false;
         }
-        boolean handingOffFallbacks =
-                excl.handoffRetires() != null && !excl.handoffRetires().isEmpty();
         for (PyramidResidencyCache.NodeEntry e = cache.firstInHorizColumn(horizKey);
                 e != null;
                 e = e.horizNext) {
             if (e.lodLevel <= 0
                     || isHiddenOrRetired(e.tieredKey, hideSet, retireSet, excl)
-                    || !isActiveOrUnhiding(e, unhideSet)
-                    || (handingOffFallbacks
-                            && e.nodeShift == 0
-                            && e.parentTieredKey == PyramidResidencyCache.NO_PARENT)) {
+                    || !isActiveOrUnhiding(e, unhideSet)) {
                 continue;
             }
             if (conflictsWithLodByCol(lodByCol, e.canonicalKey, e.nodeShift, e.lodLevel)) {

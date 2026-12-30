@@ -987,34 +987,291 @@ final class StagedColumnCommitAndUrgentSplitAtomicityTest {
         LodDesiredField.CameraFieldInput cam =
                 new LodDesiredField.CameraFieldInput(
                         8.0, 96.0, 176.0, 0.0, 0.0, 1.0, 70.0f, 70.0f, 720, 3.0f, 4, 24, false,
-                        1.0f, 12.0f, 2, 0, 3, false);
+                        1.0f, 12.0f, 2, 0, 3, true);
         ColumnEmptyMaskTable mask = new ColumnEmptyMaskTable();
         CutSetSolverPacingState pacing = new CutSetSolverPacingState();
-        // Force scanBudgetNs < 0 inside collectRefineCandidates (1ns budget expires during Phase
-        // 1..5 before Phase 6b refine).
-        pacing.setSoftNonUrgentBudgetNanos(1L);
+        // Force scanBudgetNs < 0 strictly INSIDE collectRefineCandidates (after
+        // shouldDeferRefineForCruisePhaseOrBudget returns false) by expiring the warm deadline
+        // inside dataSource.hasAnyFine1mData(), called at CutSetTreeQueries.java:961 right before
+        // remainingPhaseBudgetNanos().
+        int[] fine1mCheckCalls = {0};
+        boolean[] expireInsideCollect = {true};
+        PyramidDataSource expiringDs =
+                new PyramidDataSource() {
+                    @Override
+                    public boolean hasAnyFine1mData() {
+                        fine1mCheckCalls[0]++;
+                        if (expireInsideCollect[0]) {
+                            long end = System.nanoTime() + 12_000_000L;
+                            while (System.nanoTime() < end) {
+                                Thread.onSpinWait();
+                            }
+                        }
+                        return false;
+                    }
+
+                    @Override
+                    public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
+                        return ds.hasNonEmptyTerrainInBounds(canonicalNodeKey);
+                    }
+
+                    @Override
+                    public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+                        return ds.hasNodeData(canonicalNodeKey, tier);
+                    }
+
+                    @Override
+                    public int deltaXzU8(long canonicalNodeKey) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int deltaYU8(long canonicalNodeKey) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return 16;
+                    }
+
+                    @Override
+                    public int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return 0;
+                    }
+
+                    @Override
+                    public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) {
+                        return null;
+                    }
+                };
+        // 10 ms warm budget reliably passes shouldDeferRefineForCruisePhaseOrBudget even under
+        // cold JIT, then expires during the 12 ms spin inside collectRefineCandidates ->
+        // hasAnyFine1mData().
+        pacing.setSoftNonUrgentBudgetNanos(10_000_000L);
         pacing.setWarmStrictDeadlineEnabled(true);
         DualWatermarkPressureController.ControlDirective normalDir =
                 new DualWatermarkPressureController.ControlDirective(
                         1L, false, false, false, 64, 0, true, false, 0.2, 0.2, 1.0);
         CutSetMaskSolver.SolvePlan deferred =
                 CutSetMaskSolver.solve(
-                        1L, 1L, cache, cam, mask, ds, normalDir, 64, 3, List.of(), false, null,
+                        1L,
+                        1L,
+                        cache,
+                        cam,
+                        mask,
+                        expiringDs,
+                        normalDir,
+                        64,
+                        3,
+                        List.of(),
+                        false,
+                        null,
                         pacing);
+        assertEquals(
+                1,
+                fine1mCheckCalls[0],
+                "Frame 1 must enter collectRefineCandidates past"
+                        + " shouldDeferRefineForCruisePhaseOrBudget");
         assertTrue(
                 deferred.hasPendingWork(),
-                "Budget-deferred refine scan must report hasPendingWork()=true");
+                "Budget-deferred refine scan inside collectRefineCandidates must report"
+                        + " hasPendingWork()=true");
 
         // Next frame with restored budget (same camera, same cacheVersion, same readableVer): must
         // NOT skip refine sweep!
+        expireInsideCollect[0] = false;
         pacing.setSoftNonUrgentBudgetNanos(50_000_000L);
         CutSetMaskSolver.SolvePlan retried =
                 CutSetMaskSolver.solve(
-                        2L, 1L, cache, cam, mask, ds, normalDir, 64, 3, List.of(), false, null,
+                        2L,
+                        1L,
+                        cache,
+                        cam,
+                        mask,
+                        expiringDs,
+                        normalDir,
+                        64,
+                        3,
+                        List.of(),
+                        false,
+                        null,
                         pacing);
         assertFalse(
                 retried.delta().uploads().isEmpty(),
                 "Deferred refine scan must retry and emit L2->L1 refinement on the next frame"
                         + " without requiring camera movement");
+    }
+
+    @Test
+    void directCoarseHandoffNeverExemptsUnretiredFallbackL1InOtherQuadrantOrUnreadySiblingNy() {
+        // [R13-B1] Subcase A (Cross-quadrant partial flush): Quadrant (0..3,0..3) puts L1(0,0,0)
+        // in handoffRetires, while Quadrant (4..7,0..3) still has unretired ACTIVE NO_PARENT
+        // fallback L1_2M(4,0,0) [lod=1] beneath planned ACTIVE L2(1,1,0) [lod=2].
+        // ColumnLodAtomicityGuard must report CONFLICT (true), never blank-exempt NO_PARENT L1!
+        long q0L1 = PackedNodeKey.withTier(PackedNodeKey.packLod0(0, 0, 0), ResidencyTier.L1_2M);
+        long q1L1 = PackedNodeKey.withTier(PackedNodeKey.packLod0(4, 0, 0), ResidencyTier.L1_2M);
+        long q0L2 =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(2, 0, 0, 0), ResidencyTier.SUPER);
+        long q1L2Upper =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(2, 4, 4, 0), ResidencyTier.SUPER);
+        PyramidResidencyCache cacheA = new PyramidResidencyCache();
+        cacheA.registerResident(
+                nativeTicket(q0L1, 1, 0),
+                PyramidResidencyCache.NO_PARENT,
+                PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                false,
+                false);
+        cacheA.registerResident(
+                nativeTicket(q1L1, 1, 0),
+                PyramidResidencyCache.NO_PARENT,
+                PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                false,
+                false);
+        List<CutSetMaskSolver.PlannedUpload> plannedA =
+                List.of(
+                        new CutSetMaskSolver.PlannedUpload(
+                                nativeTicket(q0L2, 2, 2),
+                                PyramidResidencyCache.NO_PARENT,
+                                PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                                false,
+                                false,
+                                false),
+                        new CutSetMaskSolver.PlannedUpload(
+                                nativeTicket(q1L2Upper, 2, 2),
+                                PyramidResidencyCache.NO_PARENT,
+                                PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                                false,
+                                false,
+                                false));
+        ColumnLodAtomicityGuard.LocalExclusions exclA =
+                new ColumnLodAtomicityGuard.LocalExclusions(
+                        null,
+                        null,
+                        null,
+                        null,
+                        List.of(new CutSetMaskSolver.PlannedHandoffRetire(q0L1, q0L2)));
+        assertTrue(
+                ColumnLodAtomicityGuard.hasExternalColumnLodConflict(
+                        plannedA,
+                        List.of(),
+                        null,
+                        null,
+                        exclA,
+                        cacheA,
+                        new PrimitiveLongHashSet(4),
+                        new PrimitiveLongHashSet(4),
+                        new PrimitiveLongHashSet(4)),
+                "Handoff retiring q0L1 must NEVER exempt unretired ACTIVE fallback q1L1 in"
+                        + " another quadrant from conflict detection");
+
+        // [R13-B1] Subcase B (Single-ny fillMissingSubCells with unready sibling ny=-1): L4(ny=0)
+        // tries direct coarse handoff for L3(8,0,8) retiring sy=4 fallback L1(12,4,12), while
+        // sibling L4(ny=-1) is NOT resident/ready and standalone fallback L1(12,-4,12) [lod=1]
+        // remains ACTIVE in cache. fillMissingSubCells must refuse committing L3(ny=0) above
+        // unretired L1(12,-4,12)!
+        long l4Ny0 =
+                PackedNodeKey.withTier(PackedNodeKey.fromSection(4, 0, 0, 0), ResidencyTier.SUPER);
+        long l3Ny0Canon = PackedNodeKey.fromSection(3, 8, 0, 8);
+        long l3Ny0 = PackedNodeKey.withTier(l3Ny0Canon, ResidencyTier.SUPER);
+        long fbUpper =
+                PackedNodeKey.withTier(PackedNodeKey.packLod0(12, 4, 12), ResidencyTier.L1_2M);
+        long fbLower =
+                PackedNodeKey.withTier(PackedNodeKey.packLod0(12, -4, 12), ResidencyTier.L1_2M);
+        PyramidResidencyCache cacheB = new PyramidResidencyCache();
+        cacheB.registerResident(
+                nativeTicket(l4Ny0, 4, 4),
+                PyramidResidencyCache.NO_PARENT,
+                PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN,
+                false,
+                false);
+        cacheB.entry(l4Ny0).hadL0SkippedChild = true;
+        cacheB.registerResident(
+                nativeTicket(fbUpper, 1, 0),
+                PyramidResidencyCache.NO_PARENT,
+                PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                false,
+                false);
+        cacheB.registerResident(
+                nativeTicket(fbLower, 1, 0),
+                PyramidResidencyCache.NO_PARENT,
+                PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                false,
+                false);
+        PyramidDataSource dsB =
+                new PyramidDataSource() {
+                    @Override
+                    public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
+                        return canonicalNodeKey == l3Ny0Canon;
+                    }
+
+                    @Override
+                    public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+                        return tier == ResidencyTier.SUPER && canonicalNodeKey == l3Ny0Canon;
+                    }
+
+                    @Override
+                    public boolean superNodeCoversFallbackColumn(
+                            long canonicalSuperKey, long canonicalCellKey) {
+                        return canonicalSuperKey == l3Ny0Canon;
+                    }
+
+                    @Override
+                    public int deltaXzU8(long canonicalNodeKey) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int deltaYU8(long canonicalNodeKey) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return 16;
+                    }
+
+                    @Override
+                    public int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier) {
+                        return 0;
+                    }
+
+                    @Override
+                    public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) {
+                        return null;
+                    }
+                };
+        // Camera at L3 distance (> r2Blocks) so canDirectCoarseHandoff is true for L3(8,0,8).
+        LodDesiredField.CameraFieldInput l3Cam =
+                new LodDesiredField.CameraFieldInput(
+                        640.0, 96.0, 128.0, -1.0, 0.0, 0.0, 70.0f, 70.0f, 720, 3.0f, 4, 80, false,
+                        1.0f, 12.0f, 4, -8, 15, false);
+        LodDesiredField.BaselineRingRadii l3Radii = LodDesiredField.solveBaselineRingRadii(l3Cam);
+        List<UploadTicket> uploadsB = new ArrayList<>();
+        CutSetUrgentSplitPlanner.fillMissingSubCells(
+                cacheB.entry(l4Ny0),
+                false,
+                2L,
+                l3Cam,
+                l3Radii,
+                cacheB,
+                new ColumnEmptyMaskTable(),
+                dsB,
+                64,
+                uploadsB,
+                new ArrayList<>(),
+                new ArrayList<>(),
+                new ArrayList<>(),
+                new PrimitiveLongHashSet(8),
+                new PrimitiveLongHashSet(8),
+                new PrimitiveLongHashSet(8),
+                new ArrayList<>(),
+                new PrimitiveLongHashSet(8),
+                new int[4],
+                new boolean[] {false});
+        assertTrue(
+                uploadsB.stream().noneMatch(u -> u.tieredNodeKey() == l3Ny0),
+                "L4(ny=0) fillMissingSubCells must refuse direct coarse handoff of L3(8,0,8) when"
+                        + " sibling ny=-1 cannot also hand off its ACTIVE fallback L1(12,-4,12)");
     }
 }

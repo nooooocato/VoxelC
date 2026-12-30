@@ -21,6 +21,32 @@ final class BlockMaterialStableKeys {
     private static final long FNV1A_OFFSET = 0xcbf29ce484222325L;
     private static final long FNV1A_PRIME = 0x100000001b3L;
 
+    record CandidateRank(boolean tinted, boolean defaultState, int dir, String stateSortKey) {
+        static CandidateRank of(int tintType, BlockState state, int dir) {
+            boolean tinted = tintType != MaterialEntryLayout.TINT_NONE;
+            boolean defaultState =
+                    state != null && state.equals(state.getBlock().defaultBlockState());
+            String stateSortKey = state != null ? state.toString() : "";
+            return new CandidateRank(tinted, defaultState, dir, stateSortKey);
+        }
+
+        boolean outranks(CandidateRank existing) {
+            if (existing == null) {
+                return true;
+            }
+            if (this.tinted != existing.tinted) {
+                return this.tinted;
+            }
+            if (this.defaultState != existing.defaultState) {
+                return this.defaultState;
+            }
+            if (this.dir != existing.dir) {
+                return this.dir < existing.dir;
+            }
+            return this.stateSortKey.compareTo(existing.stateSortKey) < 0;
+        }
+    }
+
     private BlockMaterialStableKeys() {}
 
     static VclodCodec.MaterialKey buildKey(

@@ -606,7 +606,7 @@ public final class PyramidPageRecord {
      * Single source of truth for whether dirty quadrant {@code qd} still has unpersisted or
      * unproven data (caller must hold {@link #stateLock}).
      */
-    public boolean hasUnpersistedQuadrantDataLocked(QuadrantData qd) {
+    private boolean hasUnpersistedQuadrantDataLocked(QuadrantData qd) {
         return !qd.hasPreExistingDiskData
                 || !qd.persistedLod1ColMaskKnown
                 || qd.newUnpersistedSeq > flushedSeq;

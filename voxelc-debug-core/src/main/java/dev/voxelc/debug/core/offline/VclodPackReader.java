@@ -267,7 +267,8 @@ public final class VclodPackReader {
                                 VclodV5Codec.CURRENT_GEOMETRY_EPOCH,
                                 0L);
                 boolean hasTrailerCrc =
-                        parsed.geometryEpoch() >= VclodV5Codec.CURRENT_GEOMETRY_EPOCH;
+                        parsed.geometryEpoch()
+                                >= VclodV5SegmentFormat.TRAILER_CRC_MIN_GEOMETRY_EPOCH;
                 long recordTotalBytes =
                         hasTrailerCrc
                                 ? prefix.totalRecordBytes()

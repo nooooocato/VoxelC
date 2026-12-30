@@ -19,14 +19,13 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Unified {@code 16×16} ({@code 256 m}) page flusher, RMW merger, preemptive {@code LOD 2..4}
- * parent rollup backfill scheduler, and idle segment compaction driver operating strictly through
- * {@link PyramidPageRecord}'s single-token {@code flushInFlight} and monotonic {@code
- * ramMutationSeq -> flushedSeq} state machine.
+ * Unified {@code 16×16} ({@code 256 m}) page flusher, RMW merger, {@code LOD 2..4} parent rollup
+ * backfill scheduler, and idle compaction driver.
  */
 final class VclodPyramidPageFlusher {
 
@@ -39,10 +38,7 @@ final class VclodPyramidPageFlusher {
     private static final long MIN_COMPACTION_INTERVAL_NANOS =
             VclodSegmentCompactionPolicy.DEFAULT_COMPACTION_COOLDOWN_NANOS;
 
-    /**
-     * Minimum dead bytes ({@code 96 MiB}) before a 0-write read-only session may trigger live-copy
-     * compaction.
-     */
+    /** Minimum dead bytes ({@code 96 MiB}) for 0-write read-only live-copy compaction. */
     private static final long READONLY_LIVE_COMPACT_MIN_DEAD_BYTES = 96L * 1024L * 1024L;
 
     static final Comparator<VclodCodec.RegionEntry> DETERMINISTIC_ENTRY_ORDER =
@@ -78,12 +74,13 @@ final class VclodPyramidPageFlusher {
     private final VclodPyramidPageDecoder pageDecoder;
     private final VclodPyramidPageDecoder.StoreProvider storeProvider;
     private final TrimCleanPagesCallback trimCallback;
+    private final Supplier<VclodRegionScopeState> activeScopeSupplier;
 
     private volatile int camChunkX;
     private volatile int camChunkZ;
     private volatile int liveRenderDistanceChunks = -1;
     private volatile long lastCompactionNanos = System.nanoTime();
-    private volatile long latestAsyncSweepNowNanos = Long.MIN_VALUE;
+    private final AtomicLong latestAsyncSweepNowNanos = new AtomicLong(Long.MIN_VALUE);
 
     VclodPyramidPageFlusher(
             long flushAgeNanos,
@@ -99,6 +96,38 @@ final class VclodPyramidPageFlusher {
             VclodPyramidPageDecoder pageDecoder,
             VclodPyramidPageDecoder.StoreProvider storeProvider,
             TrimCleanPagesCallback trimCallback) {
+        this(
+                flushAgeNanos,
+                flushThresholdBytes,
+                ioWorker,
+                closing,
+                pendingAsyncLoads,
+                pyramidDataGeneration,
+                totalDiskWrites,
+                totalBytesWritten,
+                skippedUnchangedWrites,
+                eventQueue,
+                pageDecoder,
+                storeProvider,
+                trimCallback,
+                null);
+    }
+
+    VclodPyramidPageFlusher(
+            long flushAgeNanos,
+            int flushThresholdBytes,
+            VclodAsyncIoWorker ioWorker,
+            AtomicBoolean closing,
+            AtomicInteger pendingAsyncLoads,
+            AtomicLong pyramidDataGeneration,
+            AtomicLong totalDiskWrites,
+            AtomicLong totalBytesWritten,
+            AtomicLong skippedUnchangedWrites,
+            VclodEventQueue eventQueue,
+            VclodPyramidPageDecoder pageDecoder,
+            VclodPyramidPageDecoder.StoreProvider storeProvider,
+            TrimCleanPagesCallback trimCallback,
+            Supplier<VclodRegionScopeState> activeScopeSupplier) {
         this.flushAgeNanos = flushAgeNanos;
         this.flushThresholdBytes = flushThresholdBytes;
         this.ioWorker = ioWorker;
@@ -112,6 +141,11 @@ final class VclodPyramidPageFlusher {
         this.pageDecoder = pageDecoder;
         this.storeProvider = storeProvider;
         this.trimCallback = trimCallback;
+        this.activeScopeSupplier = activeScopeSupplier;
+    }
+
+    private boolean isActiveScope(VclodRegionScopeState scope) {
+        return activeScopeSupplier == null || activeScopeSupplier.get() == scope;
     }
 
     void updateCameraBounds(int camChunkX, int camChunkZ, int liveRenderDistanceChunks) {
@@ -128,10 +162,7 @@ final class VclodPyramidPageFlusher {
         return camChunkZ;
     }
 
-    /**
-     * Schedules background {@code LOD 2..4} parent rollup for any {@code LOD 1}-only persisted
-     * pages.
-     */
+    /** Schedules background {@code LOD 2..4} parent rollup for {@code LOD 1}-only pages. */
     void schedulePendingParentRollupBackfill(
             VclodRegionScopeState scope, VclodPyramidDiskStore store) {
         if (closing.get() || scope == null || store == null || !scope.isPaletteAdapterPermitted()) {
@@ -149,10 +180,7 @@ final class VclodPyramidPageFlusher {
         enqueueNextParentRollupBackfill(scope, store, missingPages, 0);
     }
 
-    /**
-     * Queues one deduplicated off-thread parent rollup repair when loaded LOD 2 misses persisted
-     * LOD 1 tiles.
-     */
+    /** Queues one deduplicated off-thread parent rollup repair for a page missing LOD 2 tiles. */
     boolean requestAsyncParentRollupRepair(VclodRegionScopeState scope, int pageX, int pageZ) {
         if (closing.get() || scope == null || !scope.isPaletteAdapterPermitted()) {
             return false;
@@ -326,10 +354,7 @@ final class VclodPyramidPageFlusher {
         return false;
     }
 
-    /**
-     * Dispatches up to {@code maxPages} due dirty pages onto the single-token parallel
-     * encode->write pipeline.
-     */
+    /** Dispatches up to {@code maxPages} due dirty pages and bounded unproven warm probes. */
     int scheduleDuePagesParallel(
             VclodRegionScopeState scope,
             long nowNanos,
@@ -341,8 +366,9 @@ final class VclodPyramidPageFlusher {
                 || closing.get()) {
             return 0;
         }
-        latestAsyncSweepNowNanos = Math.max(latestAsyncSweepNowNanos, nowNanos);
+        latestAsyncSweepNowNanos.accumulateAndGet(nowNanos, Math::max);
         int scheduled = 0;
+        int probesScheduled = 0;
         for (PyramidPageRecord page : scope.dirtyPages.values()) {
             if (scheduled >= maxPages || closing.get()) {
                 break;
@@ -354,56 +380,80 @@ final class VclodPyramidPageFlusher {
                 if (schedulePageParallelEncodeAndWrite(scope, page, false)) {
                     scheduled++;
                 }
-            } else if (page.hasUnprovenWarmDirtyQuadrant()) {
-                scheduleUnprovenWarmProbe(scope, page, nowNanos, asyncPartialQuietSettleNanos);
+            } else if (probesScheduled < maxPages
+                    && page.hasUnprovenWarmDirtyQuadrant()
+                    && scheduleUnprovenWarmProbe(
+                            scope, page, nowNanos, asyncPartialQuietSettleNanos)) {
+                probesScheduled++;
             }
         }
         return scheduled;
     }
 
-    private void scheduleUnprovenWarmProbe(
+    private boolean scheduleUnprovenWarmProbe(
             VclodRegionScopeState scope,
             PyramidPageRecord page,
             long nowNanos,
             long asyncPartialQuietSettleNanos) {
-        if (!page.lod1LoadQueued.compareAndSet(false, true)) {
-            return;
+        if (closing.get()
+                || !isActiveScope(scope)
+                || !page.lod1LoadQueued.compareAndSet(false, true)) {
+            return false;
         }
         pendingAsyncLoads.incrementAndGet();
+        Runnable release =
+                () -> {
+                    page.lod1LoadQueued.set(false);
+                    pendingAsyncLoads.decrementAndGet();
+                };
         boolean submitted =
-                ioWorker.submitLoad(() -> {
-                    try {
-                        if (closing.get()) {
-                            return;
-                        }
-                        pageDecoder.loadPageIntoRam(scope, page, false);
-                        if (!closing.get()
-                                && page.hasCoarsenBlockingDirty()
-                                && !page.flushInFlight.get()
-                                && isPageDue(
-                                        scope,
-                                        page,
-                                        Math.max(nowNanos, latestAsyncSweepNowNanos),
-                                        asyncPartialQuietSettleNanos)) {
-                            schedulePageParallelEncodeAndWrite(scope, page, false);
-                        }
-                    } finally {
-                        page.lod1LoadQueued.set(false);
-                        pendingAsyncLoads.decrementAndGet();
-                    }
-                });
+                ioWorker.submitPrioritizedLoad(
+                        VclodAsyncIoWorker.BAND_HORIZON_LOD1,
+                        (page.pageX << 4) + 8,
+                        (page.pageZ << 4) + 8,
+                        () ->
+                                closing.get()
+                                        || !isActiveScope(scope)
+                                        || page.lod1LoadedFromDisk
+                                        || !page.hasUnprovenWarmDirtyQuadrant(),
+                        () -> {
+                            try {
+                                runUnprovenWarmProbe(
+                                        scope, page, nowNanos, asyncPartialQuietSettleNanos);
+                            } finally {
+                                release.run();
+                            }
+                        },
+                        release);
         if (!submitted) {
-            page.lod1LoadQueued.set(false);
-            pendingAsyncLoads.decrementAndGet();
+            release.run();
+        }
+        return submitted;
+    }
+
+    private void runUnprovenWarmProbe(
+            VclodRegionScopeState scope,
+            PyramidPageRecord page,
+            long nowNanos,
+            long asyncPartialQuietSettleNanos) {
+        if (closing.get() || !isActiveScope(scope)) {
+            return;
+        }
+        pageDecoder.loadPageIntoRam(scope, page, false);
+        if (!closing.get()
+                && isActiveScope(scope)
+                && page.hasCoarsenBlockingDirty()
+                && !page.flushInFlight.get()
+                && isPageDue(
+                        scope,
+                        page,
+                        Math.max(nowNanos, latestAsyncSweepNowNanos.get()),
+                        asyncPartialQuietSettleNanos)) {
+            schedulePageParallelEncodeAndWrite(scope, page, false);
         }
     }
 
-    /**
-     * Non-blocking world-unload flush routed strictly through the parallel encode-&gt;write
-     * pipeline: skips warm passive deltas already persisted on disk and never runs segment
-     * compaction on the writer thread so an imminent {@link VclodRegionDiskCache#close()} cannot
-     * block behind it.
-     */
+    /** Non-blocking world-unload flush skipping deferred warm passive deltas and compaction. */
     void scheduleScopeUnloadFlushParallel(VclodRegionScopeState scope) {
         if (scope == null
                 || !scope.isPaletteAdapterPermitted()
@@ -424,10 +474,7 @@ final class VclodPyramidPageFlusher {
         }
     }
 
-    /**
-     * Queues or coalesces a backpressure flush strictly through the page's single encode->write
-     * pipeline.
-     */
+    /** Queues or coalesces a backpressure flush on the page's single encode->write pipeline. */
     boolean scheduleBackpressurePageFlush(VclodRegionScopeState scope, PyramidPageRecord page) {
         if (closing.get() || page == null) {
             return false;
@@ -832,10 +879,7 @@ final class VclodPyramidPageFlusher {
         return flushed;
     }
 
-    /**
-     * Prioritized close-time LOD 1 sync flush strictly bounded by {@code flushDeadlineNs}; returns
-     * dropped quadrant count.
-     */
+    /** Close-time LOD 1 sync flush bounded by {@code flushDeadlineNs}; returns dropped quads. */
     int flushScopeOnClose(VclodRegionScopeState scope, long flushDeadlineNs) {
         if (scope == null || !scope.isPaletteAdapterPermitted() || scope.dirtyPages.isEmpty()) {
             return 0;
@@ -990,33 +1034,26 @@ final class VclodPyramidPageFlusher {
         return Math.max(dx, dz) > liveRenderDistanceChunks + 2;
     }
 
-    static boolean isCleanWarmColumnUnchanged(
-            PyramidPageRecord page,
-            int qIdx,
-            int chunkX,
-            int chunkZ,
-            int minSecY,
-            int maxSecY,
-            List<VclodCodec.RegionEntry> occupiedEntries) {
-        return VclodColumnLodSelector.isCleanWarmColumnUnchanged(
-                page, qIdx, chunkX, chunkZ, minSecY, maxSecY, occupiedEntries);
-    }
+    private record DirtyPageStats(
+            boolean anyPreExisting,
+            boolean hasUnpersistedNewData,
+            long maxPrevDiskBytes,
+            long totalDirtyBytes,
+            long earliestDirtyNanos,
+            long latestDirtyNanos,
+            int dirtyQuadCount) {}
 
-    static boolean entriesSemanticallyEqual(VclodCodec.RegionEntry a, VclodCodec.RegionEntry b) {
-        return VclodColumnLodSelector.entriesSemanticallyEqual(a, b);
-    }
-
-    static boolean isWarmRewriteDeferred(VclodRegionScopeState scope, PyramidPageRecord page) {
-        if (page == null || !page.isAnyDirty() || page.backpressureQueued) {
-            return false;
-        }
+    private static DirtyPageStats scanDirtyStats(PyramidPageRecord page) {
         boolean anyPreExisting = false;
         boolean hasUnpersistedNewData = false;
         long maxPrevDiskBytes = 0L;
         long totalDirtyBytes = 0L;
+        long earliestDirtyNanos = Long.MAX_VALUE;
+        long latestDirtyNanos = Long.MIN_VALUE;
+        int dirtyQuadCount = 0;
         synchronized (page.stateLock) {
             if (page.dirtyQuadrantMask == 0) {
-                return false;
+                return null;
             }
             for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
                 QuadrantData qd = page.quadrant(q);
@@ -1030,16 +1067,38 @@ final class VclodPyramidPageFlusher {
                     anyPreExisting = true;
                     maxPrevDiskBytes = Math.max(maxPrevDiskBytes, qd.lastFlushedDiskBytes);
                 }
+                dirtyQuadCount++;
                 totalDirtyBytes += qd.estimatedDirtyBytes;
+                earliestDirtyNanos = Math.min(earliestDirtyNanos, qd.firstDirtyNanos);
+                latestDirtyNanos = Math.max(latestDirtyNanos, qd.lastDirtyNanos);
             }
         }
-        if (hasUnpersistedNewData || (!anyPreExisting && !page.hasAnyPersistedPage())) {
+        return dirtyQuadCount == 0
+                ? null
+                : new DirtyPageStats(
+                        anyPreExisting,
+                        hasUnpersistedNewData,
+                        maxPrevDiskBytes,
+                        totalDirtyBytes,
+                        earliestDirtyNanos,
+                        latestDirtyNanos,
+                        dirtyQuadCount);
+    }
+
+    static boolean isWarmRewriteDeferred(VclodRegionScopeState scope, PyramidPageRecord page) {
+        if (page == null || !page.isAnyDirty() || page.backpressureQueued) {
             return false;
         }
-        maxPrevDiskBytes = resolveExistingDiskBytes(scope, page, maxPrevDiskBytes);
-        // Match LIVE_WARM_DEFER_MIN_DISK_BYTES (24 KiB) so deferred warm pages skip sync close.
+        DirtyPageStats s = scanDirtyStats(page);
+        if (s == null
+                || s.hasUnpersistedNewData()
+                || (!s.anyPreExisting() && !page.hasAnyPersistedPage())) {
+            return false;
+        }
+        long maxPrevDiskBytes = resolveExistingDiskBytes(scope, page, s.maxPrevDiskBytes());
         long minWarmDirty = Math.max(WARM_CLOSE_DEFER_MIN_DISK_BYTES, maxPrevDiskBytes * 3L);
-        return maxPrevDiskBytes >= LIVE_WARM_DEFER_MIN_DISK_BYTES && totalDirtyBytes < minWarmDirty;
+        return maxPrevDiskBytes >= LIVE_WARM_DEFER_MIN_DISK_BYTES
+                && s.totalDirtyBytes() < minWarmDirty;
     }
 
     private static long resolveExistingDiskBytes(
@@ -1070,39 +1129,12 @@ final class VclodPyramidPageFlusher {
             PyramidPageRecord page,
             long nowNanos,
             long asyncPartialQuietSettleNanos) {
-        boolean anyPreExisting = false;
-        boolean hasUnpersistedNewData = false;
-        long maxPrevDiskBytes = 0L;
-        long totalDirtyBytes = 0L;
-        long earliestDirtyNanos = Long.MAX_VALUE;
-        long latestDirtyNanos = Long.MIN_VALUE;
-        int dirtyQuadCount = 0;
-        synchronized (page.stateLock) {
-            if (page.dirtyQuadrantMask == 0) {
-                return false;
-            }
-            for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
-                QuadrantData qd = page.quadrant(q);
-                if (!qd.dirty) {
-                    continue;
-                }
-                if (!qd.hasPreExistingDiskData || qd.newUnpersistedSeq > page.flushedSeq) {
-                    hasUnpersistedNewData = true;
-                }
-                if (qd.hasPreExistingDiskData) {
-                    anyPreExisting = true;
-                    maxPrevDiskBytes = Math.max(maxPrevDiskBytes, qd.lastFlushedDiskBytes);
-                }
-                dirtyQuadCount++;
-                totalDirtyBytes += qd.estimatedDirtyBytes;
-                earliestDirtyNanos = Math.min(earliestDirtyNanos, qd.firstDirtyNanos);
-                latestDirtyNanos = Math.max(latestDirtyNanos, qd.lastDirtyNanos);
-            }
-        }
-        if (dirtyQuadCount == 0) {
+        DirtyPageStats s = scanDirtyStats(page);
+        if (s == null) {
             return false;
         }
-        boolean pagePersisted = anyPreExisting || page.hasAnyPersistedPage();
+        long maxPrevDiskBytes = s.maxPrevDiskBytes();
+        boolean pagePersisted = s.anyPreExisting() || page.hasAnyPersistedPage();
         boolean liveAsyncMode = asyncPartialQuietSettleNanos > 0L;
         long warmDeferDiskFloor =
                 liveAsyncMode ? LIVE_WARM_DEFER_MIN_DISK_BYTES : WARM_QUIESCENT_MIN_DIRTY_BYTES;
@@ -1118,40 +1150,41 @@ final class VclodPyramidPageFlusher {
         long warmMaxAgeNanos =
                 page.hasSyncEdit ? WARM_SYNC_EDIT_LIVE_MAX_AGE_NANOS : WARM_PASSIVE_MAX_AGE_NANOS;
         boolean warmAgeUnderCap =
-                earliestDirtyNanos == Long.MAX_VALUE
-                        || (nowNanos - earliestDirtyNanos) < warmMaxAgeNanos;
+                s.earliestDirtyNanos() == Long.MAX_VALUE
+                        || (nowNanos - s.earliestDirtyNanos()) < warmMaxAgeNanos;
         boolean warmDeltaDeferred =
                 pagePersisted
-                        && !hasUnpersistedNewData
+                        && !s.hasUnpersistedNewData()
                         && (liveAsyncMode || !page.hasSyncEdit)
                         && maxPrevDiskBytes >= warmDeferDiskFloor
-                        && totalDirtyBytes < minWarmDirty
+                        && s.totalDirtyBytes() < minWarmDirty
                         && (!liveAsyncMode || warmAgeUnderCap);
         boolean partialSettled =
                 !liveAsyncMode
-                        || (!pagePersisted && dirtyQuadCount >= 4)
-                        || latestDirtyNanos == Long.MIN_VALUE
-                        || (nowNanos - latestDirtyNanos) >= asyncPartialQuietSettleNanos;
+                        || (!pagePersisted && s.dirtyQuadCount() >= 4)
+                        || s.latestDirtyNanos() == Long.MIN_VALUE
+                        || (nowNanos - s.latestDirtyNanos()) >= asyncPartialQuietSettleNanos;
         boolean warmSmallArchiveOutsideRd =
                 maxPrevDiskBytes < warmDeferDiskFloor
                         && liveAsyncMode
-                        && latestDirtyNanos != Long.MIN_VALUE
-                        && (nowNanos - latestDirtyNanos) >= (asyncPartialQuietSettleNanos * 3L);
+                        && s.latestDirtyNanos() != Long.MIN_VALUE
+                        && (nowNanos - s.latestDirtyNanos()) >= (asyncPartialQuietSettleNanos * 3L);
         boolean dirtyOutsideRd = isDirtyQuadrantsOutsideRdPlus2(page);
         boolean quiescentOutsideRd =
                 dirtyOutsideRd
                         && partialSettled
                         && !warmDeltaDeferred
                         && (!pagePersisted
-                                || hasUnpersistedNewData
-                                || totalDirtyBytes >= minWarmDirty
+                                || s.hasUnpersistedNewData()
+                                || s.totalDirtyBytes() >= minWarmDirty
                                 || warmSmallArchiveOutsideRd);
         // Defer small warm rewrites (>= 24 KiB) while draining new frontiers/expansions promptly.
-        boolean virginFrontierPage = !pagePersisted || hasUnpersistedNewData;
+        boolean virginFrontierPage = !pagePersisted || s.hasUnpersistedNewData();
         boolean persistedInRdExpanding =
-                pagePersisted && hasUnpersistedNewData && !dirtyOutsideRd && !page.hasSyncEdit;
+                pagePersisted && s.hasUnpersistedNewData() && !dirtyOutsideRd && !page.hasSyncEdit;
         // Geometric-doubling amortized write-amp bound for in-RD hole/frontier expansion.
-        boolean geometricGrowthMet = totalDirtyBytes >= Math.max(128L * 1024L, maxPrevDiskBytes);
+        boolean geometricGrowthMet =
+                s.totalDirtyBytes() >= Math.max(128L * 1024L, maxPrevDiskBytes);
         long inRdExpandingQuietAge = geometricGrowthMet ? 2_500_000_000L : 8_000_000_000L;
         long inRdExpandingMaxAge = geometricGrowthMet ? 8_000_000_000L : 30_000_000_000L;
         long virginQuietAge =
@@ -1160,13 +1193,13 @@ final class VclodPyramidPageFlusher {
                 liveAsyncMode
                         && liveRenderDistanceChunks >= 0
                         && !dirtyOutsideRd
-                        && latestDirtyNanos != Long.MIN_VALUE
+                        && s.latestDirtyNanos() != Long.MIN_VALUE
                         && !warmDeltaDeferred
                         && (!pagePersisted
-                                || hasUnpersistedNewData
-                                || totalDirtyBytes >= minWarmDirty
+                                || s.hasUnpersistedNewData()
+                                || s.totalDirtyBytes() >= minWarmDirty
                                 || !warmAgeUnderCap)
-                        && (nowNanos - latestDirtyNanos)
+                        && (nowNanos - s.latestDirtyNanos())
                                 >= (persistedInRdExpanding
                                         ? inRdExpandingQuietAge
                                         : (virginFrontierPage
@@ -1194,21 +1227,22 @@ final class VclodPyramidPageFlusher {
                                             : Math.max(flushAgeNanos * 2L, 5_000_000_000L)))
                             : Math.max(flushAgeNanos, flushAgeNanos * 4L);
             boolean quietAgeDue =
-                    latestDirtyNanos != Long.MIN_VALUE
+                    s.latestDirtyNanos() != Long.MIN_VALUE
                             && !warmDeltaDeferred
-                            && (nowNanos - latestDirtyNanos) >= effectiveQuietAge;
+                            && (nowNanos - s.latestDirtyNanos()) >= effectiveQuietAge;
             boolean maxAgeDue =
-                    earliestDirtyNanos != Long.MAX_VALUE
+                    s.earliestDirtyNanos() != Long.MAX_VALUE
                             && !warmDeltaDeferred
-                            && (nowNanos - earliestDirtyNanos) >= maxAgeNanos;
+                            && (nowNanos - s.earliestDirtyNanos()) >= maxAgeNanos;
             ageDue = quietAgeDue || maxAgeDue;
         } else {
             ageDue =
-                    earliestDirtyNanos != Long.MAX_VALUE
+                    s.earliestDirtyNanos() != Long.MAX_VALUE
                             && !warmDeltaDeferred
-                            && (nowNanos - earliestDirtyNanos) >= flushAgeNanos;
+                            && (nowNanos - s.earliestDirtyNanos()) >= flushAgeNanos;
         }
-        boolean sizeDue = liveRenderDistanceChunks < 0 && totalDirtyBytes >= flushThresholdBytes;
+        boolean sizeDue =
+                liveRenderDistanceChunks < 0 && s.totalDirtyBytes() >= flushThresholdBytes;
         return quiescentOutsideRd || inRdAsyncQuietSettled || ageDue || sizeDue;
     }
 
@@ -1367,18 +1401,15 @@ final class VclodPyramidPageFlusher {
     }
 
     /**
-     * Retains all occupied {@code LOD 1} sections (including airtight {@code 0xFF} buried solid
-     * stubs) plus explicit empty-section tombstones strictly between each column's lowest and
-     * highest occupied sections (e.g. open-cavern air sections), stripping
-     * above-surface/below-bedrock sky tombstones and fully demolished columns cleanly.
+     * Retains occupied {@code LOD 1} sections plus interior tombstones between each column's lowest
+     * and highest occupied sections, stripping sky/bedrock tombstones and demolished columns.
      */
     private static List<VclodV5Codec.PageNodeEntry> retainOccupiedAndInteriorTombstones(
             Iterable<VclodV5Codec.PageNodeEntry> candidates) {
         List<VclodV5Codec.PageNodeEntry> all = new ArrayList<>();
         int cap = 128;
         long[] colKeys = new long[cap];
-        int[] minSys = new int[cap];
-        int[] maxSys = new int[cap];
+        long[] syBounds = new long[cap];
         Arrays.fill(colKeys, Long.MIN_VALUE);
         int colMask = cap - 1;
         int colCount = 0;
@@ -1387,65 +1418,46 @@ final class VclodPyramidPageFlusher {
                 continue;
             }
             all.add(n);
-            if (!CanonicalColumnSectionCarrier.isTombstone(n)) {
-                long nk = PackedNodeKey.stripTier(n.nodeKey());
-                long colKey =
-                        PackedNodeKey.columnKey(0, PackedNodeKey.nx(nk), PackedNodeKey.nz(nk));
-                int sy = PackedNodeKey.ny(nk);
-                if ((colCount + 1) * 2 >= cap) {
-                    int nextCap = cap << 1;
-                    long[] nextKeys = new long[nextCap];
-                    int[] nextMin = new int[nextCap];
-                    int[] nextMax = new int[nextCap];
-                    Arrays.fill(nextKeys, Long.MIN_VALUE);
-                    int nextMask = nextCap - 1;
-                    for (int i = 0; i < cap; i++) {
-                        long k = colKeys[i];
-                        if (k != Long.MIN_VALUE) {
-                            int slot = mixColKey(k) & nextMask;
-                            while (nextKeys[slot] != Long.MIN_VALUE) {
-                                slot = (slot + 1) & nextMask;
-                            }
-                            nextKeys[slot] = k;
-                            nextMin[slot] = minSys[i];
-                            nextMax[slot] = maxSys[i];
-                        }
+            if (CanonicalColumnSectionCarrier.isTombstone(n)) {
+                continue;
+            }
+            long nk = PackedNodeKey.stripTier(n.nodeKey());
+            long colKey = PackedNodeKey.columnKey(0, PackedNodeKey.nx(nk), PackedNodeKey.nz(nk));
+            int sy = PackedNodeKey.ny(nk);
+            if ((colCount + 1) * 2 >= cap) {
+                int nextCap = cap << 1;
+                long[] nextKeys = new long[nextCap];
+                long[] nextBounds = new long[nextCap];
+                Arrays.fill(nextKeys, Long.MIN_VALUE);
+                int nextMask = nextCap - 1;
+                for (int i = 0; i < cap; i++) {
+                    if (colKeys[i] != Long.MIN_VALUE) {
+                        int s = findColSlot(nextKeys, nextMask, colKeys[i]);
+                        nextKeys[s] = colKeys[i];
+                        nextBounds[s] = syBounds[i];
                     }
-                    colKeys = nextKeys;
-                    minSys = nextMin;
-                    maxSys = nextMax;
-                    cap = nextCap;
-                    colMask = nextMask;
                 }
-                int slot = mixColKey(colKey) & colMask;
-                while (true) {
-                    long k = colKeys[slot];
-                    if (k == colKey) {
-                        if (sy < minSys[slot]) {
-                            minSys[slot] = sy;
-                        }
-                        if (sy > maxSys[slot]) {
-                            maxSys[slot] = sy;
-                        }
-                        break;
-                    }
-                    if (k == Long.MIN_VALUE) {
-                        colKeys[slot] = colKey;
-                        minSys[slot] = sy;
-                        maxSys[slot] = sy;
-                        colCount++;
-                        break;
-                    }
-                    slot = (slot + 1) & colMask;
-                }
+                colKeys = nextKeys;
+                syBounds = nextBounds;
+                cap = nextCap;
+                colMask = nextMask;
+            }
+            int slot = findColSlot(colKeys, colMask, colKey);
+            if (colKeys[slot] == Long.MIN_VALUE) {
+                colKeys[slot] = colKey;
+                syBounds[slot] = ((long) sy << 32) | (sy & 0xFFFFFFFFL);
+                colCount++;
+            } else {
+                int minSy = Math.min((int) (syBounds[slot] >> 32), sy);
+                int maxSy = Math.max((int) syBounds[slot], sy);
+                syBounds[slot] = ((long) minSy << 32) | (maxSy & 0xFFFFFFFFL);
             }
         }
         if (colCount == 0) {
             return List.of();
         }
         List<VclodV5Codec.PageNodeEntry> kept = new ArrayList<>(all.size());
-        for (int i = 0; i < all.size(); i++) {
-            VclodV5Codec.PageNodeEntry n = all.get(i);
+        for (VclodV5Codec.PageNodeEntry n : all) {
             if (!CanonicalColumnSectionCarrier.isTombstone(n)) {
                 kept.add(n);
                 continue;
@@ -1455,30 +1467,25 @@ final class VclodPyramidPageFlusher {
                 continue;
             }
             long colKey = PackedNodeKey.columnKey(0, PackedNodeKey.nx(nk), PackedNodeKey.nz(nk));
-            int slot = mixColKey(colKey) & colMask;
-            while (true) {
-                long k = colKeys[slot];
-                if (k == colKey) {
-                    int sy = PackedNodeKey.ny(nk);
-                    if (sy > minSys[slot] && sy < maxSys[slot]) {
-                        kept.add(n);
-                    }
-                    break;
+            int slot = findColSlot(colKeys, colMask, colKey);
+            if (colKeys[slot] == colKey) {
+                int sy = PackedNodeKey.ny(nk);
+                if (sy > (int) (syBounds[slot] >> 32) && sy < (int) syBounds[slot]) {
+                    kept.add(n);
                 }
-                if (k == Long.MIN_VALUE) {
-                    break;
-                }
-                slot = (slot + 1) & colMask;
             }
         }
         kept.sort(Comparator.comparingLong(VclodV5Codec.PageNodeEntry::nodeKey));
         return kept;
     }
 
-    private static int mixColKey(long key) {
-        long h = key ^ (key >>> 33);
-        h *= 0xFF51AFD7ED558CCDL;
-        return (int) (h ^ (h >>> 33));
+    private static int findColSlot(long[] keys, int mask, long key) {
+        long h = (key ^ (key >>> 33)) * 0xFF51AFD7ED558CCDL;
+        int slot = (int) (h ^ (h >>> 33)) & mask;
+        while (keys[slot] != Long.MIN_VALUE && keys[slot] != key) {
+            slot = (slot + 1) & mask;
+        }
+        return slot;
     }
 
     private List<VclodV5Codec.PageNodeEntry> collectAllPageLod1ForRollup(
@@ -1547,12 +1554,8 @@ final class VclodPyramidPageFlusher {
                         store, scope, lodLevel, pageX, pageZ, Math.max(64, deltaNodes.size() * 2));
         for (VclodV5Codec.PageNodeEntry delta : deltaNodes) {
             long strippedKey = PackedNodeKey.stripTier(delta.nodeKey());
-            if (CanonicalColumnSectionCarrier.isTombstone(delta)) {
-                if (lodLevel == 1) {
-                    merged.put(strippedKey, delta);
-                } else {
-                    merged.remove(strippedKey);
-                }
+            if (lodLevel != 1 && CanonicalColumnSectionCarrier.isTombstone(delta)) {
+                merged.remove(strippedKey);
             } else {
                 merged.put(strippedKey, delta);
             }

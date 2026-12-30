@@ -123,46 +123,6 @@ public final class VclodOfflineAnalyzer {
             int sentinelMaterialQuadCount,
             List<AuditDefect> sampleDefects,
             long durationMs) {
-        /**
-         * Backwards-compatible 16-arg constructor defaulting {@code sentinelMaterialQuadCount = 0}.
-         */
-        public AuditReport(
-                boolean passed,
-                String resolvedPackDir,
-                int livePageCount,
-                int columnCount,
-                int staleEpochCount,
-                int verticalStrataBreakCount,
-                int crossLodWaterElevationStepCount,
-                int rollupOrphanCount,
-                int zeroLightSurfaceCount,
-                int isolatedEmptyColumnCount,
-                int crcMismatchCount,
-                int subterraneanFullSkyCount,
-                int unloadedRimWallAsymmetryCount,
-                int l2CheckerboardSkyGridCount,
-                List<AuditDefect> sampleDefects,
-                long durationMs) {
-            this(
-                    passed,
-                    resolvedPackDir,
-                    livePageCount,
-                    columnCount,
-                    staleEpochCount,
-                    verticalStrataBreakCount,
-                    crossLodWaterElevationStepCount,
-                    rollupOrphanCount,
-                    zeroLightSurfaceCount,
-                    isolatedEmptyColumnCount,
-                    crcMismatchCount,
-                    subterraneanFullSkyCount,
-                    unloadedRimWallAsymmetryCount,
-                    l2CheckerboardSkyGridCount,
-                    0,
-                    sampleDefects,
-                    durationMs);
-        }
-
         public String toJson() {
             JsonObject o = new JsonObject();
             o.addProperty("ok", true);

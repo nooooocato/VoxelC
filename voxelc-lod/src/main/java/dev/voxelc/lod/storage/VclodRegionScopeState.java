@@ -86,6 +86,16 @@ final class VclodRegionScopeState {
         return count;
     }
 
+    int countCoarsenBlockingPages() {
+        int count = 0;
+        for (PyramidPageRecord p : dirtyPages.values()) {
+            if (p.hasCoarsenBlockingDirty()) {
+                count++;
+            }
+        }
+        return count;
+    }
+
     long[] collectKnownPageCoords(boolean includeRamOrDirty) {
         List<PyramidPageRecord> allPages = pages.values();
         long[] buf = new long[allPages.size()];

@@ -148,9 +148,60 @@ public final class E2aLiveEvaluator {
             int settledSeamMoatPx,
             int settledRingMis,
             int settledMissingCols,
-            int settledStaleLod0) {
+            int settledStaleLod0,
+            int sentinelMaterialSlotCount,
+            int sentinelMaterialQuadCount) {
         public static final FastFlightAudit SKIPPED =
-                new FastFlightAudit(false, 0.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                new FastFlightAudit(
+                        false, 0.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+
+        /**
+         * Backwards-compatible 19-arg constructor defaulting {@code sentinelMaterialSlotCount} and
+         * {@code sentinelMaterialQuadCount} to {@code 0}.
+         */
+        public FastFlightAudit(
+                boolean executed,
+                double speedMps,
+                int durationSeconds,
+                int peakMidFlightPendingNear,
+                int peakMidFlightOverdueLod1,
+                int fwdHolePx,
+                int fwdSeamMoatPx,
+                int fwdRingMis,
+                int fwdMissingCols,
+                int turnaroundHolePx,
+                int turnaroundSeamMoatPx,
+                int turnaroundRingMis,
+                int turnaroundMissingCols,
+                int turnaroundStaleLod0,
+                int settledHolePx,
+                int settledSeamMoatPx,
+                int settledRingMis,
+                int settledMissingCols,
+                int settledStaleLod0) {
+            this(
+                    executed,
+                    speedMps,
+                    durationSeconds,
+                    peakMidFlightPendingNear,
+                    peakMidFlightOverdueLod1,
+                    fwdHolePx,
+                    fwdSeamMoatPx,
+                    fwdRingMis,
+                    fwdMissingCols,
+                    turnaroundHolePx,
+                    turnaroundSeamMoatPx,
+                    turnaroundRingMis,
+                    turnaroundMissingCols,
+                    turnaroundStaleLod0,
+                    settledHolePx,
+                    settledSeamMoatPx,
+                    settledRingMis,
+                    settledMissingCols,
+                    settledStaleLod0,
+                    0,
+                    0);
+        }
 
         public String toJson() {
             return "{\"executed\":"
@@ -191,6 +242,10 @@ public final class E2aLiveEvaluator {
                     + settledMissingCols
                     + ",\"settledStaleLod0\":"
                     + settledStaleLod0
+                    + ",\"sentinelMaterialSlotCount\":"
+                    + sentinelMaterialSlotCount
+                    + ",\"sentinelMaterialQuadCount\":"
+                    + sentinelMaterialQuadCount
                     + "}";
         }
 
@@ -217,7 +272,9 @@ public final class E2aLiveEvaluator {
                     CliSupport.jsonInt(m, "settledSeamMoatPx", 0),
                     CliSupport.jsonInt(m, "settledRingMis", 0),
                     CliSupport.jsonInt(m, "settledMissingCols", 0),
-                    CliSupport.jsonInt(m, "settledStaleLod0", 0));
+                    CliSupport.jsonInt(m, "settledStaleLod0", 0),
+                    CliSupport.jsonInt(m, "sentinelMaterialSlotCount", 0),
+                    CliSupport.jsonInt(m, "sentinelMaterialQuadCount", 0));
         }
     }
 
@@ -1157,6 +1214,9 @@ public final class E2aLiveEvaluator {
         }
         if (ff.settledStaleLod0() > 0) {
             failed.add("fastFlightSettledStaleLod0");
+        }
+        if (ff.sentinelMaterialSlotCount() > 0 || ff.sentinelMaterialQuadCount() > 0) {
+            failed.add("fastFlightSentinelMaterial");
         }
     }
 

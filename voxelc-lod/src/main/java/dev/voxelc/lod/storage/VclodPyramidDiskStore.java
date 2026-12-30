@@ -931,7 +931,9 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                 boolean removed;
                 synchronized (ioOwnerLock) {
                     removed = indexRemoveIfMatchLocked(pageKey, loc);
-                    static1mLru.remove(pageKey);
+                    if (removed) {
+                        static1mLru.remove(pageKey);
+                    }
                 }
                 if (removed && lodLevel == 1) {
                     LongConsumer listener = this.onQuadrantEvicted;
@@ -2158,9 +2160,11 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     }
 
     private void evictBadLocationLocked(long pageKey, int lodLevel, PageLocation loc) {
-        static1mLru.remove(pageKey);
-        if (indexRemoveIfMatchLocked(pageKey, loc) && lodLevel == 1 && onQuadrantEvicted != null) {
-            onQuadrantEvicted.accept(pageKey);
+        if (indexRemoveIfMatchLocked(pageKey, loc)) {
+            static1mLru.remove(pageKey);
+            if (lodLevel == 1 && onQuadrantEvicted != null) {
+                onQuadrantEvicted.accept(pageKey);
+            }
         }
     }
 

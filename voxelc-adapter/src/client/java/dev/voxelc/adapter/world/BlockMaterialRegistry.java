@@ -114,6 +114,8 @@ public final class BlockMaterialRegistry {
             new ConcurrentHashMap<>();
     private final ConcurrentHashMap<VclodCodec.MaterialKey, Integer> idByStableKey =
             new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<VclodCodec.MaterialKey, BlockMaterialStableKeys.CandidateRank>
+            stableKeyRankByKey = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Integer, Long> spriteSigById = new ConcurrentHashMap<>();
     private final AtomicInteger version = new AtomicInteger(0);
     private final AtomicInteger resetEpoch = new AtomicInteger(0);
@@ -454,7 +456,7 @@ public final class BlockMaterialRegistry {
         if (spriteSig != 0L) {
             spriteSigById.put(id, spriteSig);
         }
-        registerStableKeyMapping(stableKey, id, resolved.tintType());
+        registerStableKeyMapping(stableKey, id, resolved.tintType(), key.state(), key.dir());
         if (id >= 0) {
             VclodCodec.MaterialKey[] skArr = fastStableKeyById;
             if (id >= skArr.length) {
@@ -473,18 +475,15 @@ public final class BlockMaterialRegistry {
         return id;
     }
 
-    private void registerStableKeyMapping(VclodCodec.MaterialKey stableKey, int id, int tintType) {
+    private void registerStableKeyMapping(
+            VclodCodec.MaterialKey stableKey, int id, int tintType, BlockState state, int dir) {
+        BlockMaterialStableKeys.CandidateRank candidateRank =
+                BlockMaterialStableKeys.CandidateRank.of(tintType, state, dir);
         Integer existingId = idByStableKey.get(stableKey);
-        if (existingId == null) {
+        BlockMaterialStableKeys.CandidateRank existingRank = stableKeyRankByKey.get(stableKey);
+        if (existingId == null || (existingRank != null && candidateRank.outranks(existingRank))) {
             idByStableKey.put(stableKey, id);
-            return;
-        }
-        if (tintType != MaterialEntryLayout.TINT_NONE) {
-            MaterialEntryLayout.MaterialEntry existingEntry = entry(existingId);
-            if (existingEntry != null
-                    && existingEntry.tintType() == MaterialEntryLayout.TINT_NONE) {
-                idByStableKey.put(stableKey, id);
-            }
+            stableKeyRankByKey.put(stableKey, candidateRank);
         }
     }
 
@@ -982,6 +981,7 @@ public final class BlockMaterialRegistry {
         fastTintByStateDir = newFilledArray(fastTintByStateDir.length, Integer.MIN_VALUE);
         stableKeyById.clear();
         idByStableKey.clear();
+        stableKeyRankByKey.clear();
         spriteSigById.clear();
         fastStableKeyById = new VclodCodec.MaterialKey[fastStableKeyById.length];
         version.incrementAndGet();

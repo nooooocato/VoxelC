@@ -265,10 +265,6 @@ final class VclodPyramidPageDecoder {
                     loadPageIntoRamLocked(scope, store, page, fullMultiLod);
                 }
             } finally {
-                page.lod1LoadQueued.set(false);
-                if (fullMultiLod) {
-                    page.fullLoadQueued.set(false);
-                }
                 ramLoadGeneration.incrementAndGet();
                 for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
                     eventQueue.recordRegionLoaded(page.quadrant(q).regionKey);

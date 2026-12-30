@@ -94,7 +94,7 @@ final class VclodOfflineAnalyzerTest {
         LZ4Compressor comp = LZ4Factory.fastestInstance().fastCompressor();
         byte[] compBytes = comp.compress(raw.array(), 0, rawLen);
         int totalLen =
-                geometryEpoch >= VclodV5Codec.CURRENT_GEOMETRY_EPOCH
+                geometryEpoch >= VclodV5SegmentFormat.TRAILER_CRC_MIN_GEOMETRY_EPOCH
                         ? (int) VclodV5SegmentFormat.totalRecordBytes(compBytes.length)
                         : (VclodV5SegmentFormat.RECORD_HEADER_TOTAL_BYTES + compBytes.length);
         ByteBuffer out = ByteBuffer.allocate(totalLen).order(ByteOrder.LITTLE_ENDIAN);
@@ -110,7 +110,7 @@ final class VclodOfflineAnalyzerTest {
                 crc32);
         out.position(VclodV5SegmentFormat.RECORD_HEADER_TOTAL_BYTES);
         out.put(compBytes);
-        if (geometryEpoch >= VclodV5Codec.CURRENT_GEOMETRY_EPOCH) {
+        if (geometryEpoch >= VclodV5SegmentFormat.TRAILER_CRC_MIN_GEOMETRY_EPOCH) {
             int trailerCrc =
                     VclodV5SegmentFormat.computeRecordTrailerCrc32(out, 0, compBytes.length);
             VclodV5SegmentFormat.writeRecordTrailerCrc32(out, 0, compBytes.length, trailerCrc);

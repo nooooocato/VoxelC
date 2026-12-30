@@ -234,7 +234,7 @@ public final class ClientFrameVramAuditService {
                 continue;
             }
             SectionMetaLayout.SectionMeta sm = gpuSession.sectionMetaAtSlot(s);
-            if (sm == null || sm.voxelQuadCount() <= 0) {
+            if (sm == null || sm.voxelQuadCount() <= 0 || sm.voxelQuadOffset() < 0) {
                 continue;
             }
             int flags = sm.lodAndFlags();
@@ -268,7 +268,7 @@ public final class ClientFrameVramAuditService {
             for (int i = 0; i < count; i++) {
                 int slot = band.getInt((int) ((long) i * total / count));
                 SectionMetaLayout.SectionMeta sm = gpuSession.sectionMetaAtSlot(slot);
-                if (sm == null || sm.voxelQuadCount() <= 0) {
+                if (sm == null || sm.voxelQuadCount() <= 0 || sm.voxelQuadOffset() < 0) {
                     continue;
                 }
                 long voxelOffset = Integer.toUnsignedLong(sm.voxelQuadOffset());

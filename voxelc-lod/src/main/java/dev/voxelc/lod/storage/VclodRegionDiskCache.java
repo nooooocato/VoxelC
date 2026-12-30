@@ -186,7 +186,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                         eventQueue,
                         pageDecoder,
                         this::ensurePyramidStore,
-                        this::trimCleanPagesIfNeeded);
+                        this::trimCleanPagesIfNeeded,
+                        () -> this.activeScope);
         this.activeScope = getOrCreateScope("");
         discoverExistingPyramidStore(this.activeScope);
         scheduleColdInboxAdoptionBurst(this.activeScope);
@@ -717,7 +718,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     /** Semantic equality tolerating disk-decoded {@code sharedPalette} biome index remapping. */
     public static boolean entriesSemanticallyEqual(
             VclodCodec.RegionEntry a, VclodCodec.RegionEntry b) {
-        return VclodPyramidPageFlusher.entriesSemanticallyEqual(a, b);
+        return VclodColumnLodSelector.entriesSemanticallyEqual(a, b);
     }
 
     /**
@@ -797,7 +798,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         VclodRegionScopeState scope = this.activeScope;
         PyramidPageRecord page = scope.getOrCreatePage(pageX, pageZ);
         if (!syncEdit
-                && VclodPyramidPageFlusher.isCleanWarmColumnUnchanged(
+                && VclodColumnLodSelector.isCleanWarmColumnUnchanged(
                         page, qIdx, chunkX, chunkZ, minSecY, maxSecY, occupiedEntries)) {
             page.touchAccess(ramAccessClock.incrementAndGet());
             return;
@@ -1667,7 +1668,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     }
 
     public int pendingCoarsenBlockingPageCount() {
-        return 0;
+        return activeScope.countCoarsenBlockingPages();
     }
 
     boolean isSyncEditPendingInPageForTest(int pageX, int pageZ) {

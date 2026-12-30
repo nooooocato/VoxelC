@@ -1030,6 +1030,8 @@ public final class E2aLiveCommand {
         int fwdSeamMoatPx = VoxelCDebugCli.extractInt(fwdAudit, "seamMoatSkyPixelCount", 0);
         int fwdRingMis = VoxelCDebugCli.extractInt(fwdAudit, "lodRingMismatchSlotCount", 0);
         int fwdMissingCols = VoxelCDebugCli.extractInt(fwdAudit, "missingColumns", 0);
+        int fwdSentinelSlots = VoxelCDebugCli.extractInt(fwdAudit, "sentinelMaterialSlotCount", 0);
+        int fwdSentinelQuads = VoxelCDebugCli.extractInt(fwdAudit, "sentinelMaterialQuadCount", 0);
         if (fwdHolePx > 0
                 || fwdSeamMoatPx > 0
                 || fwdMissingCols > 0
@@ -1067,6 +1069,10 @@ public final class E2aLiveCommand {
         int turnMissingCols = VoxelCDebugCli.extractInt(backImmAudit, "missingColumns", 0);
         int turnStaleLod0 =
                 VoxelCDebugCli.extractInt(backImmAudit, "outsideRdStaleLod0SlotCount", 0);
+        int turnSentinelSlots =
+                VoxelCDebugCli.extractInt(backImmAudit, "sentinelMaterialSlotCount", 0);
+        int turnSentinelQuads =
+                VoxelCDebugCli.extractInt(backImmAudit, "sentinelMaterialQuadCount", 0);
         if (turnHolePx > 0 || turnSeamMoatPx > 0 || turnMissingCols > 0) {
             logHoleClusterDiagnostic(
                     http, port, "e2a_live_turnaround_immediate", backImmAudit, err);
@@ -1091,6 +1097,14 @@ public final class E2aLiveCommand {
         int setMissingCols = VoxelCDebugCli.extractInt(backSettledAudit, "missingColumns", 0);
         int setStaleLod0 =
                 VoxelCDebugCli.extractInt(backSettledAudit, "outsideRdStaleLod0SlotCount", 0);
+        int setSentinelSlots =
+                VoxelCDebugCli.extractInt(backSettledAudit, "sentinelMaterialSlotCount", 0);
+        int setSentinelQuads =
+                VoxelCDebugCli.extractInt(backSettledAudit, "sentinelMaterialQuadCount", 0);
+        int sentinelMaterialSlots =
+                Math.max(fwdSentinelSlots, Math.max(turnSentinelSlots, setSentinelSlots));
+        int sentinelMaterialQuads =
+                Math.max(fwdSentinelQuads, Math.max(turnSentinelQuads, setSentinelQuads));
         if (setHolePx > 0
                 || setSeamMoatPx > 0
                 || setRingMis > 0
@@ -1107,12 +1121,15 @@ public final class E2aLiveCommand {
                 || setHolePx > 0
                 || setRingMis > 0
                 || setMissingCols > 0
-                || setStaleLod0 > 0) {
+                || setStaleLod0 > 0
+                || sentinelMaterialSlots > 0
+                || sentinelMaterialQuads > 0) {
             err.printf(
                     Locale.ROOT,
                     "[E2A_LIVE_FLIGHT_AUDIT] speed=%.0fm/s fwd(hole=%d,moat=%d,ringMis=%d,missCol=%d) "
                             + "turnImm(hole=%d,moat=%d,ringMis=%d,missCol=%d,staleL0=%d) "
-                            + "turnSettled(hole=%d,moat=%d,ringMis=%d,missCol=%d,staleL0=%d)%n",
+                            + "turnSettled(hole=%d,moat=%d,ringMis=%d,missCol=%d,staleL0=%d) "
+                            + "sentinel(slots=%d,quads=%d)%n",
                     fastSpeedMps,
                     fwdHolePx,
                     fwdSeamMoatPx,
@@ -1127,7 +1144,9 @@ public final class E2aLiveCommand {
                     setSeamMoatPx,
                     setRingMis,
                     setMissingCols,
-                    setStaleLod0);
+                    setStaleLod0,
+                    sentinelMaterialSlots,
+                    sentinelMaterialQuads);
         }
         return new E2aLiveEvaluator.FastFlightAudit(
                 true,
@@ -1148,7 +1167,9 @@ public final class E2aLiveCommand {
                 setSeamMoatPx,
                 setRingMis,
                 setMissingCols,
-                setStaleLod0);
+                setStaleLod0,
+                sentinelMaterialSlots,
+                sentinelMaterialQuads);
     }
 
     private static void logHoleClusterDiagnostic(

@@ -1029,7 +1029,8 @@ public final class ProbeCommand {
                     && !st.contains("\"horizonNearPending\":true")
                     && VoxelCDebugCli.extractInt(st, "terrainPendingCount", 1) == 0
                     && VoxelCDebugCli.extractInt(st, "terrainPendingUploadCount", 0) == 0
-                    && VoxelCDebugCli.extractInt(st, "vanillaChunksCompiling", 0) == 0) {
+                    && VoxelCDebugCli.extractInt(st, "vanillaChunksCompiling", 0) == 0
+                    && VoxelCDebugCli.extractInt(st, "vclodCoarsenBlockingPages", 0) == 0) {
                 if (VoxelCDebugCli.extractInt(st, "steadyFrames", 0) < 3) {
                     VoxelCDebugCli.post(
                             http,
@@ -1042,7 +1043,8 @@ public final class ProbeCommand {
                 if (!after.contains("\"arenaPaused\":true")
                         && !after.contains("\"horizonNearPending\":true")
                         && VoxelCDebugCli.extractInt(after, "terrainPendingCount", 1) == 0
-                        && VoxelCDebugCli.extractInt(after, "terrainPendingUploadCount", 0) == 0) {
+                        && VoxelCDebugCli.extractInt(after, "terrainPendingUploadCount", 0) == 0
+                        && VoxelCDebugCli.extractInt(after, "vclodCoarsenBlockingPages", 0) == 0) {
                     return;
                 }
             }

@@ -1248,6 +1248,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         host.addProperty("vclodBytesGenerated", disk.totalBytesGenerated());
         host.addProperty("vclodDiskWrites", disk.totalDiskWrites());
         host.addProperty("vclodDirtyRegions", disk.pendingDirtyRegionCount());
+        host.addProperty("vclodCoarsenBlockingPages", disk.pendingCoarsenBlockingPageCount());
         host.addProperty("horizonColumnCount", framePipeline.gpuSession().horizonActiveNodeCount());
         host.addProperty("horizonHoleCount", cachedHorizonHoleCount);
         host.addProperty("horizonPendingNearCount", cachedHorizonPendingNearCount);
